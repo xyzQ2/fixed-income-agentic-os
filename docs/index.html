@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fixed-Income Agentic OS</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap" rel="stylesheet">
+<style>
+/* Same identity as the product UI: the teal of the app's sidebar for the masthead, Public Sans for
+   structure (headings, tables, figures), Source Serif for reading text and anything an agent said.
+   One reading column; tables, screenshots and the diagram break out wider. */
+:root{color-scheme:light dark;
+  --bg:light-dark(#fff,#0d1a1d);--ink:light-dark(#1a232e,#e3ebea);--ink-2:light-dark(#4a5866,#a9b8b9);--ink-3:light-dark(#7b8893,#7f9294);
+  --rule:light-dark(#d5dbdf,#24383c);--rule-2:light-dark(#e7ebed,#1c2e31);--soft:light-dark(#f2f4f3,#132427);
+  --teal:light-dark(#0e5e66,#7cc4c0);--rail:#0f2a2f;--ok:light-dark(#2f7a4e,#6fcf97);--bad:light-dark(#a23b33,#f28b82);--amber:light-dark(#8c6410,#e8b54a);
+  --ui:"Public Sans",system-ui,-apple-system,"Segoe UI",sans-serif;--prose:"Source Serif 4",Georgia,serif;--code:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:18px/1.65 var(--prose);font-variant-numeric:tabular-nums;overflow-x:clip}
+a{color:var(--teal)}
+:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+.col{max-width:700px;margin:0 auto;padding:0 max(5vw,18px)}
+.wide{max-width:1180px;margin:28px auto;padding:0 max(3vw,14px)}
+h1,h2,h3,.ui{font-family:var(--ui)}
+h2{font-size:28px;font-weight:700;letter-spacing:-.01em;line-height:1.2;margin:64px 0 14px}
+h3{font-size:19px;font-weight:600;margin:32px 0 8px}
+p{margin:0 0 16px}
+/* Masthead */
+.mast{background:var(--rail);color:#e4eeee}
+.mast .col{max-width:1180px;padding-top:56px;padding-bottom:40px}
+.mast .kicker{font:500 14px var(--ui);color:#9db5b7;margin:0 0 18px}
+.mast h1{font:700 clamp(34px,5vw,54px)/1.08 var(--ui);letter-spacing:-.02em;color:#fff;margin:0;max-width:18ch}
+.mast .dek{font:clamp(18px,2vw,21px)/1.55 var(--prose);color:#c7d6d6;max-width:62ch;margin:20px 0 36px}
+.figs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid #2b4a50}
+.figs div{padding:18px 20px 4px 0}
+.figs b{display:block;font:600 clamp(26px,3.2vw,38px)/1.1 var(--ui);color:#fff;letter-spacing:-.01em}
+.figs span{display:block;margin-top:4px;font:14px/1.4 var(--ui);color:#9db5b7}
+.nav{position:sticky;top:0;z-index:2;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(6px);border-bottom:1px solid var(--rule)}
+.nav .col{max-width:1180px;display:flex;flex-wrap:wrap;gap:4px 22px;padding-top:12px;padding-bottom:12px;font:500 14.5px var(--ui)}
+.nav a{flex:none;text-decoration:none;color:var(--ink-2)} .nav a:hover{color:var(--teal)}
+/* Figures and captions */
+.frame{width:100%;height:min(86vh,820px);border:1px solid var(--rule);border-radius:4px;background:var(--soft);display:block}
+.shot{display:block;width:100%;height:auto;border:1px solid var(--rule);border-radius:4px}
+.cap{font:14px/1.5 var(--ui);color:var(--ink-2);margin-top:10px;max-width:80ch}
+.pair{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:24px;align-items:start}
+/* Tables */
+table{width:100%;border-collapse:collapse;font:15px/1.5 var(--ui)}
+th,td{text-align:left;vertical-align:top;padding:11px 12px;border-bottom:1px solid var(--rule-2)}
+th{font-weight:600;font-size:13.5px;color:var(--ink-2);background:var(--soft);border-bottom:1px solid var(--rule)}
+td:first-child{font-weight:600}
+code{font:.82em var(--code);background:var(--soft);padding:1px 5px;border-radius:3px;overflow-wrap:anywhere}
+pre{overflow-x:auto;background:var(--soft);padding:16px 18px;border-radius:4px;font:13.5px/1.6 var(--code);border:1px solid var(--rule-2)}
+/* Agent quotes: the serif is the agents' voice in the product too */
+blockquote{margin:20px 0;padding:2px 0 2px 20px;border-left:3px solid var(--teal);font-style:italic}
+blockquote cite{display:block;font:normal 13.5px var(--ui);color:var(--ink-2);margin-top:6px}
+.ok{color:var(--ok);font-weight:600}.bad{color:var(--bad);font-weight:600}
+ul{padding-left:22px} li{margin:0 0 10px}
+.note{font:14.5px/1.55 var(--ui);color:var(--ink-2)}
+footer{border-top:1px solid var(--rule);margin-top:80px;padding:28px 0 48px;font:14px/1.6 var(--ui);color:var(--ink-2)}
+@media(max-width:760px){.nav .col{flex-wrap:nowrap;overflow-x:auto;white-space:nowrap;scrollbar-width:none}.figs{grid-template-columns:repeat(2,minmax(0,1fr))}.pair{grid-template-columns:1fr}body{font-size:17px}
+  .stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8.5em}
+  .stack td::before{content:attr(data-l);float:inline-start;width:8em;margin-inline-start:-8.5em;color:var(--ink-2);font-weight:500}.stack td:empty{display:none}.frame{height:70vh}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
+html{scroll-behavior:smooth;scroll-padding-top:56px}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header class="mast">
+  <div class="col">
+    <p class="kicker">Fixed-Income Agentic OS, design write-up</p>
+    <h1>An agentic research desk for fixed income that refuses to overfit</h1>
+    <p class="dek">Four agents on one audited kernel turn bond time series, SEC filings and news into a knowledge graph and tested hypotheses. Nothing they find counts until a named person approves it. The prototype runs today on public data.</p>
+    <div class="figs">
+      <div><b>17</b><span>hypotheses tested, every one logged</span></div>
+      <div><b>1.96 → 2.97</b><span>significance hurdle as tests accumulate</span></div>
+      <div><b>1</b><span>signal waiting for a human decision</span></div>
+      <div><b>0</b><span>trading or order tools granted to any agent</span></div>
+    </div>
+  </div>
+</header>
+<nav class="nav" aria-label="Sections"><div class="col"><a href="#purpose">Purpose</a><a href="#plan">Plan</a><a href="#structure">Structure</a><a href="#reviewer">The reviewer's desk</a><a href="#controls">Controls</a><a href="#agentic">Proof it is agentic</a><a href="#results">Results</a><a href="#run">Run it</a><a href="#roadmap">Roadmap</a></div></nav>
+
+<div class="wide">
+  <iframe class="frame" src="architecture.html" title="Interactive architecture diagram"></iframe>
+  <p class="cap">The architecture, interactive: pan, zoom, search, and three guided views (knowledge layer, research loop, human gate). Source: <code>docs/architecture.archify.json</code>.</p>
+</div>
+
+<div class="col">
+  <h2 id="purpose">Purpose</h2>
+  <p>A fixed-income desk at an asset manager or a regulated bank asks three research questions every day, and analysts answer them by hand. This system automates the research and leaves the decision with people.</p>
+</div>
+<div class="wide"><table class="stack">
+  <thead><tr><th>Capability</th><th>Question</th><th>What the prototype does</th></tr></thead>
+  <tbody>
+  <tr><td>Predictive signals</td><td>Which observable conditions predict moves in rates, the curve and credit spreads?</td><td>Uses 12 FRED bond and macro series and four point-in-time counts of 8-K events. Each hypothesis becomes a signed signal with in-sample and holdout evidence and a live reading.</td></tr>
+  <tr><td>Knowledge layer</td><td>How are issuers, sectors, macro themes and events related right now?</td><td>A bitemporal graph of 15 issuers, 9 sectors, 15 themes, the series and typed credit events. Each link records when it was true and when the system first learned it, and the graph can be read as of a past date. Events come from 8-K item codes (deterministic) and news headlines (typed and confidence-scored by a model).</td></tr>
+  <tr><td>Autonomous research</td><td>What should we test next, and is the result real?</td><td>A research agent writes hypotheses in a constrained format, tests them in-sample and submits the best. An independent evaluator holds the holdout data and applies binding gates. A person approves or rejects each result.</td></tr>
+  </tbody></table></div>
+
+<div class="col">
+  <h2 id="plan">Plan</h2>
+  <p>The build order blocks the most common failure: if the agent loop comes first, the system just automates overfitting.</p>
+  <p><b class="ui">1. Point-in-time data.</b> Every download is saved, so a run can be replayed offline. FRED series and filings are used from the next business day, when they are actually published. The 8-K event panel is fixed to issuers whose history reaches 2010, so coverage does not drift.</p>
+  <p><b class="ui">2. An honest evaluation harness, before any agent existed.</b> Samples do not overlap, and an embargo separates in-sample from holdout. A registry counts every in-sample test, and the significance hurdle rises with that count. Each hypothesis meets the holdout once.</p>
+  <p><b class="ui">3. Typed event extraction. 4. The knowledge graph. 5. The agent loop</b>, the scheduler, the API, the web UI and the human gate. Bond-level data and an entity master come next; see the roadmap.</p>
+
+  <h2 id="structure">Structure</h2>
+  <p>A small kernel owns the tool-use loop and enforces three rules. Each agent gets only the tools it is granted. Each run has turn and token caps. Every model turn and tool call is written to an audit table that the database refuses to update or delete. The model decides which tool to call next; the kernel only executes the call and records it.</p>
+</div>
+<div class="wide"><table class="stack">
+  <thead><tr><th>Agent</th><th>Tools it may call</th><th>Constraint</th></tr></thead>
+  <tbody>
+  <tr><td>Knowledge</td><td><code>list_entities</code> <code>next_documents</code> <code>add_events</code></td><td>Extracts typed events, not sentiment. Uses known issuers and themes only; the server re-checks every field. Scores confidence on each event.</td></tr>
+  <tr><td>Research</td><td><code>trial_history</code> <code>suggest_families</code> <code>list_universe</code> <code>kg_context</code> <code>backtest_in_sample</code> <code>submit_hypothesis</code></td><td>Sees in-sample data only. Every test raises the hurdle. Submissions per cycle are limited, and near-copies of a tested signal are refused.</td></tr>
+  <tr><td>Evaluator</td><td><code>record_verdict</code></td><td>Sees the holdout. Can veto a statistical pass but never promote a failure. Its critique goes to the reviewer and the model-risk file only.</td></tr>
+  <tr><td>Evaluator, feedback pass</td><td><code>record_feedback</code></td><td>Sees in-sample results and whether the hypothesis was promoted. Writes the only text the researcher ever receives.</td></tr>
+  <tr><td>Briefing</td><td><code>live_signals</code> <code>market_snapshot</code> <code>theme_pressure</code> <code>recent_research</code> <code>write_brief</code></td><td>Labels pending signals as unapproved and news pressure as unvalidated. Makes no trade recommendations.</td></tr>
+  </tbody></table></div>
+<div class="col">
+  <h3>Hypotheses are data, never code</h3>
+<pre>{"target": "DGS2", "horizon": 20, "feature": "DGS2", "transform": "change", "window": 60,
+ "direction": 1, "regime": {"feature": "VIXCLS", "transform": "level_z", "window": 250, "op": "&gt;", "threshold": 1.0}}</pre>
+  <p>Every field comes from a whitelist, with exact types and no extra keys. The model API's strict tool schema enforces this, and <code>research.validate()</code> checks it again at the trust boundary. Five gates are binding: the in-sample t-statistic clears the hurdle for every hypothesis ever tested; the holdout has at least 20 non-overlapping observations; the holdout correlation has the same sign; the holdout t is at least 1.5; and the signal is not a duplicate of an approved or pending one.</p>
+  <p><b class="ui">Model-agnostic.</b> One adapter serves the Claude API, Amazon Bedrock, Google Vertex AI, Microsoft Foundry and any OpenAI-compatible on-premises endpoint. Every turn can be recorded and replayed for model-risk review, and each records the model that served it. Tested so far: the Claude API (live) and the OpenAI-compatible path (mock server). Bedrock, Vertex and Foundry are wired but not yet exercised.</p>
+
+  <h2 id="reviewer">The reviewer's desk</h2>
+  <p>The web UI opens on the decisions only a person can make. Each pending hypothesis is written as a sentence, with a strip that places its in-sample and holdout t-statistics against the hurdle it had to clear. The evaluator's recommendation is stated in words, and the decision is left to a named reviewer.</p>
+</div>
+<div class="wide">
+  <img class="shot" src="img/review-queue.jpg" width="1600" height="440" alt="The overview page. Hypothesis 9 awaits a decision, with its holdout correlation, a strip comparing in-sample and holdout t-statistics against the 2.84 hurdle, the evaluator's recommendation to approve with conditions, and a Review button.">
+  <p class="cap">Overview. One hypothesis waits for a named reviewer. The evaluator recommends approval with conditions; nothing counts until a person decides.</p>
+</div>
+<div class="wide pair">
+  <img class="shot" src="img/review-dialog.jpg" width="1100" height="1205" loading="lazy" alt="The review dialog for hypothesis 9: the t-statistic strip, in-sample and holdout statistics, five passed gates, the evaluator's critique, a reviewer name field, a note field, and Approve and Reject buttons.">
+  <div class="ui note" style="font-size:16px">
+    <p><b>Review opens a dossier</b>, not a yes/no prompt: in-sample and holdout statistics, the five gates, the evaluator's critique and the researcher's rationale.</p>
+    <p>The reviewer's name and note go into the audit trail. Rejecting requires a note. The decision is a compare-and-set, so of two simultaneous reviews one wins and the other is told the trial was already decided.</p>
+    <p>The page loads no third-party script. The server answers only to its own host name and accepts changes only as same-site JSON requests, so another web page cannot approve a signal or start a paid research cycle through the reviewer's browser.</p>
+    <p>The other pages show the hypothesis registry, live signals and markets, each research run as a decision trace that updates while the agents work, and the knowledge graph.</p>
+  </div>
+</div>
+
+<div class="col">
+  <h2 id="controls">Controls for a regulated firm</h2>
+</div>
+<div class="wide"><table class="stack">
+  <thead><tr><th>Risk</th><th>Control</th><th>Limit in the prototype</th></tr></thead>
+  <tbody>
+  <tr><td>Code injection</td><td>Hypotheses are declarative JSON checked against whitelists. Agents have no shell, code or network tools. Calling a tool that was not granted returns an error to the model.</td><td></td></tr>
+  <tr><td>Overfitting</td><td>Every in-sample test is registered and raises the hurdle. Only the evaluator sees the holdout, once per hypothesis. Re-spelled or near-copy hypotheses are refused. The researcher learns only whether a submission was promoted.</td><td>The model was trained on data covering most of the holdout period, so the holdout guards against search overfitting, not against what the model already knows. Forward testing after the model's cutoff is the real check.</td></tr>
+  <tr><td>Look-ahead</td><td>FRED series and filings are lagged one business day. The event panel has fixed coverage. Graph links keep the time they were first learned. Model-extracted news events never enter backtests.</td><td>The event panel is chosen from today's issuers, so firms that defaulted are missing.</td></tr>
+  <tr><td>Unapproved use</td><td>A signal is approved only through the review endpoint, by a named reviewer, and every review is audited.</td><td>No sign-on: the reviewer's name is self-asserted, and an approval cannot be revoked. Single sign-on and roles are on the roadmap.</td></tr>
+  <tr><td>Model risk (SR 11-7)</td><td>The audit table records every model turn and every tool call with the exact output the model saw. Updates and deletes are blocked in the database. Recorded runs replay a run's model decisions.</td><td>Someone with write access to the database file can remove the blocks. Production needs WORM storage or a hash chain.</td></tr>
+  <tr><td>Refusals and cost</td><td>A policy refusal stops the agent and is audited; on the Claude API a server-side fallback reroutes the request. Agents have turn caps and token budgets, prompt caching is on, and one cycle runs at a time.</td><td>Scheduled cycles have no overall spending cap.</td></tr>
+  </tbody></table></div>
+
+<div class="col">
+  <h2 id="agentic">Proof it is agentic</h2>
+  <p>The test is operational. Within each agent, the model decides the sequence of actions toward a goal. It uses tools, memory and feedback to change course, and it runs without a human prompt. The code fixes only the order of agents in a cycle; it never decides which tool comes next, which hypothesis to try, whether to submit or when to stop. Each row cites audit records from three recorded live runs on the Claude API.</p>
+</div>
+<div class="wide"><table class="stack">
+  <thead><tr><th>Criterion</th><th>What happened</th><th>Evidence</th></tr></thead>
+  <tbody>
+  <tr><td>Goal-directed</td><td>Each agent receives only a goal and its granted tools, with no list of steps.</td><td>Goal rows #2, #12, #30 (cycle 1); #40, #47, #75 (cycle 2); evaluator goals #64, #69</td></tr>
+  <tr><td>Chooses its own actions</td><td>With the same tools, the researcher took three paths: cycle 1 explored 6 hypotheses and stopped, cycle 2 explored 5 and submitted 2, cycle 3 explored 6 and stopped.</td><td>Researcher tool sequences in <code>python3 -m agentos agency</code></td></tr>
+  <tr><td>Memory across cycles</td><td>Cycle 2 began by reading cycle 1's six trials and repeated none. Cycle 3 read all 11 and decided that new work must avoid repeating the two pending signals.</td><td>#49, #94, #97; 17 distinct hypotheses, 0 duplicates</td></tr>
+  <tr><td>Plans and adapts</td><td>When 2Y momentum showed t = 3.36, the researcher ran a control on the 10Y (t = 1.55) to isolate the policy channel, then derived the implication for the curve (t = 3.71).</td><td>#58 → #60 → #62</td></tr>
+  <tr><td>Knows when not to act</td><td>Cycles 1 and 3 ended with no submission because nothing cleared the hurdle, which kept the holdout unused.</td><td>#29, #110</td></tr>
+  <tr><td>Independent critique</td><td>The evaluator promoted both submissions with conditions, caught that the researcher had under-counted its tests, and judged the two to be one factor.</td><td>#66, #71, #74</td></tr>
+  <tr><td>Runs without a prompt</td><td>With <code>AGENTOS_SCHEDULE_MIN</code> set, cycles start on a timer. A person is needed only to approve signals.</td><td><code>api.py</code> scheduler</td></tr>
+  <tr><td>Bounded autonomy</td><td>Tools are granted per agent, turn and token caps apply, a refusal stops the agent, and the model cannot override the gates.</td><td><code>kernel.py</code>; <code>tests/test_agentos.py</code></td></tr>
+  </tbody></table></div>
+<div class="col">
+  <blockquote>"I'm not submitting anything this cycle. No spec came close to the significance hurdle, and spending holdout tests on borderline ideas would just use up the holdout."<cite>Research agent, cycle 1, audit #29</cite></blockquote>
+  <blockquote>"The rationale says 3 specs were explored in this family, but the system's trial count is 11. The binding hurdle of 2.84 uses the larger count, and IS t=3.36 clears it."<cite>Evaluator agent, cycle 2, audit #66</cite></blockquote>
+  <p>Tests prove the mechanics on the downloaded data with a scripted model and no model calls: tool errors return to the model, gates override the evaluator, the holdout is used once, near-copies are refused, nothing holdout-derived beyond the promoted result reaches the researcher, a failed evaluator fails closed, the approval gate rejects foreign hosts, cross-site requests, rejections without a note and repeat decisions, and the audit cannot be edited. Result: <span class="ok">23 of 23 passing</span>.</p>
+
+</div>
+
+<div class="col">
+  <h2 id="results">Results so far</h2>
+  <ul>
+    <li><b class="ui">Three live research cycles and one re-evaluation on the Claude API</b>, about US$1.10 in total. Most input was served from cache.</li>
+    <li><b class="ui">17 distinct hypotheses tested.</b> As tests accumulated, the hurdle rose from t = 1.96 to t = 2.97.</li>
+    <li><b class="ui">One signal awaits a human decision: front-end policy momentum.</b> Hypothesis #9: the 2Y yield's 60-day change predicts its change over the next 20 business days. In-sample t = 3.43 (1976–2011); holdout correlation 0.22, t = 3.20 over 196 periods (2011–2026), against a hurdle of 2.84. The evaluator recommends approval with conditions: report the holdout without 2022 and without the zero-rate years, watch for decay, and size small.</li>
+    <li><b class="ui">Its companion was folded into it.</b> Hypothesis #11, the same input predicting 2s10s flattening, is the same bet with the sign flipped, so the duplicate gate keeps it out of the queue. All figures use the one-day FRED publication lag; when that lag was introduced, undecided holdout results were re-scored once, and the earlier figures are kept in the audit trail.</li>
+    <li><b class="ui">Dead ends</b>, all below the hurdle: VIX to credit spreads or the curve, curve slope to Baa spreads, 8-K distress and issuance counts to Baa spreads, breakevens to the 10Y, and credit-spread mean reversion and momentum. The registry keeps every one.</li>
+    <li><b class="ui">Knowledge graph:</b> 206 nodes and 259 links, including 151 typed events: 99 from 8-K item codes and 52 extracted from news.</li>
+    <li><b class="ui">Caveats.</b> Targets are index-level proxies, not bond-level excess returns. FRED keeps about three years of ICE spread history. No transaction costs are modelled. Front-end momentum is a known effect, so it shows the system works rather than finding new alpha. In the live runs the evaluator never had to veto, and the researcher never had a rejection to revise; the tests cover both paths.</li>
+  </ul>
+
+  <h2 id="run">Run it</h2>
+<pre>git clone https://github.com/xyzQ2/fixed-income-agentic-os && cd fixed-income-agentic-os
+python3 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt
+python3 -m agentos ingest                  # download FRED, SEC EDGAR and news data
+python3 -m pytest -q                       # tests: downloaded data, scripted model, no cost
+python3 -m agentos serve                   # web UI at http://127.0.0.1:8000
+python3 -m agentos cycle --submissions 3   # one live research cycle (needs model credentials)
+python3 -m agentos reevaluate --reason "..."   # re-score undecided holdout results after a pipeline fix</pre>
+  <p class="note">Switch providers with <code>AGENTOS_PROVIDER=bedrock|vertex|foundry|openai_compat</code>, replay a recorded run with <code>AGENTOS_PROVIDER=replay</code>, and set <code>AGENTOS_SCHEDULE_MIN</code> to run cycles on a timer.</p>
+
+  <h2 id="roadmap">Roadmap to production</h2>
+  <p><b class="ui">Data.</b> Bond-level TRACE, ICE or Bloomberg pricing and CDS. Duration-matched excess returns and downgrade and default labels. ALFRED vintages for revised macro data. A survivorship-free issuer universe.</p>
+  <p><b class="ui">Entity master.</b> CUSIP and ISIN to issuer, ultimate parent through LEI, and guarantor. Supplier and peer links for contagion.</p>
+  <p><b class="ui">Evaluation.</b> Purged combinatorial cross-validation, the probability of backtest overfitting, deflated Sharpe, transaction costs and capacity, regime stability, marginal contribution against the live book, and forward testing on data after the model's cutoff.</p>
+  <p><b class="ui">Platform.</b> Single sign-on and roles on the API, revocable approvals, a WORM or hash-chained audit store, a spending cap, Postgres with pgvector or a graph database, tracing, and deployment inside the firm's network against an approved model endpoint.</p>
+
+  <footer>Prototype on public data from FRED, SEC EDGAR and news feeds, for research use only. Nothing here is investment advice, and the project is not affiliated with any named institution. Copyright © 2026 xyzQ2. All rights reserved; see the <a href="https://github.com/xyzQ2/fixed-income-agentic-os/blob/main/LICENSE">licence</a>. Source: <a href="https://github.com/xyzQ2/fixed-income-agentic-os">github.com/xyzQ2/fixed-income-agentic-os</a>.</footer>
+</div>
+</body>
+</html>

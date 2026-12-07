@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Fixed-Income Agentic OS — prototype architecture",
+    "quality_profile": "showcase",
+    "locale": "en",
+    "viewBox": [1240, 660],
+    "views": [
+      { "id": "knowledge", "label": "Knowledge layer", "focus": ["sources", "ingest", "store", "knowledge"], "note": "Public data and typed events land in a point-in-time, bitemporal store." },
+      { "id": "research", "label": "Autonomous research loop", "focus": ["store", "researcher", "evaluator", "engine", "llm"], "note": "Researcher proposes DSL specs, explores in-sample, and submits; the evaluator alone sees the holdout." },
+      { "id": "governance", "label": "Human gate and delivery", "focus": ["briefer", "api", "human", "store"], "note": "Nothing reaches a PM as approved without a named human reviewer." }
+    ]
+  },
+  "components": [
+    { "id": "sources", "type": "external", "label": "Public sources", "sublabel": "FRED · SEC EDGAR · News RSS", "pos": [30, 290], "size": [170, 64] },
+    { "id": "ingest", "type": "backend", "label": "Ingestion", "sublabel": "disk snapshots, PIT lag", "pos": [270, 290], "size": [160, 64] },
+    { "id": "store", "type": "database", "label": "Store (SQLite)", "sublabel": "series · docs · bitemporal KG", "pos": [500, 290], "size": [180, 64], "tag": "trial registry + audit" },
+    { "id": "knowledge", "type": "backend", "label": "Knowledge agent", "sublabel": "news → typed credit events", "pos": [790, 70], "size": [190, 60] },
+    { "id": "researcher", "type": "backend", "label": "Research agent", "sublabel": "hypothesis DSL, IS only", "pos": [790, 220], "size": [190, 60] },
+    { "id": "evaluator", "type": "security", "label": "Evaluator agent", "sublabel": "holdout + critique, veto", "pos": [790, 370], "size": [190, 60] },
+    { "id": "briefer", "type": "backend", "label": "Briefing agent", "sublabel": "PM signal brief", "pos": [790, 520], "size": [190, 60] },
+    { "id": "llm", "type": "cloud", "label": "LLM adapter", "sublabel": "Claude · Bedrock · on-prem", "pos": [1040, 140], "size": [180, 64] },
+    { "id": "engine", "type": "backend", "label": "Research engine", "sublabel": "backtest · deflation · allocator", "pos": [1040, 370], "size": [180, 64] },
+    { "id": "api", "type": "frontend", "label": "FastAPI + web UI", "sublabel": "trace · registry · KG · signals", "pos": [500, 520], "size": [180, 60] },
+    { "id": "human", "type": "external", "label": "PM / model risk", "sublabel": "named approver", "pos": [270, 520], "size": [160, 60] }
+  ],
+  "boundaries": [
+    { "kind": "security-group", "label": "Agent kernel: tool loop · caps · full audit · no trading tools", "wraps": ["knowledge", "researcher", "evaluator", "briefer"] }
+  ],
+  "connections": [
+    { "id": "pull", "from": "sources", "to": "ingest", "label": "pull", "variant": "emphasis" },
+    { "id": "load", "from": "ingest", "to": "store", "label": "load", "variant": "emphasis" },
+    { "id": "events", "from": "knowledge", "to": "store", "label": "typed events", "fromSide": "left", "toSide": "top" },
+    { "id": "registry", "from": "researcher", "to": "store", "label": "trials", "fromSide": "left", "toSide": "right" },
+    { "id": "submit", "from": "researcher", "to": "evaluator", "label": "submit spec", "variant": "emphasis", "labelAt": [885, 325] },
+    { "id": "model", "from": "researcher", "to": "llm", "label": "model calls" },
+    { "id": "holdout", "from": "evaluator", "to": "engine", "label": "OOS once", "variant": "security" },
+    { "id": "brief", "from": "briefer", "to": "api", "label": "brief" },
+    { "id": "approve", "from": "human", "to": "api", "label": "approve", "variant": "security" }
+  ],
+  "cards": [
+    { "dot": "cyan", "title": "Three capabilities", "items": ["Predictive signals from bond series + 8-K events", "Knowledge graph of issuers, themes, events", "Autonomous hypothesis research loop"] },
+    { "dot": "rose", "title": "Controls", "items": ["Declarative DSL, never LLM-written code", "Holdout seen only by evaluator; trial-count deflation", "Human approval before any signal is 'approved'"] },
+    { "dot": "emerald", "title": "Model-agnostic", "items": ["Same kernel on Claude API, Bedrock, Vertex, Foundry or on-prem", "Record/replay cassettes for model-risk review"] }
+  ]
+}

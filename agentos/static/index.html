@@ -1,0 +1,582 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fixed-Income Research OS</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&display=swap" rel="stylesheet">
+<script src="/static/d3.v7.9.0.min.js" integrity="sha384-CjloA8y00+1SDAUkjs099PVfnY2KmDC2BZnws9kh8D/lX1s46w6EPhpXdqMfjK6i"></script>
+<style>
+  /* Public Sans (US government type, fitting Treasury data) for the interface; Source Serif for anything an agent wrote. */
+  :root {
+    --paper:#f2f4f3; --surface:#fff; --ink:#1a232e; --ink-2:#4a5866; --ink-3:#7b8893; --rule:#d5dbdf; --rule-2:#e7ebed;
+    --teal:#0e5e66; --teal-ink:#0a454b; --teal-wash:#e2eeee; --rail:#0f2a2f;
+    --approve:#2f7a4e; --approve-wash:#e4f1e8; --reject:#a23b33; --reject-wash:#f7e5e3;
+    --pending:#8c6410; --pending-wash:#f6edd9; --series:#3e4c8a; --neutral:#9aa5ae;
+    --ui:"Public Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --prose:"Source Serif 4", Georgia, "Times New Roman", serif;
+    --code:ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing:border-box }
+  html, body { height:100% }
+  body { margin:0; font:14px/1.5 var(--ui); color:var(--ink); background:var(--paper); font-variant-numeric:tabular-nums;
+         display:grid; grid-template-columns:232px 1fr; min-height:100vh }
+  a { color:var(--teal) }
+  :focus-visible { outline:2px solid var(--teal); outline-offset:2px }
+
+  /* Rail */
+  .rail { background:var(--rail); color:#d9e4e4; display:flex; flex-direction:column; padding:20px 0; position:sticky; top:0; height:100vh }
+  .brand { padding:0 20px 20px; border-bottom:1px solid #24434a }
+  .brand b { display:block; font-size:15px; font-weight:700; color:#fff; letter-spacing:-.005em }
+  .brand span { font-size:12px; color:#9db5b7 }
+  .rail nav { padding:14px 10px; display:grid; gap:2px }
+  .rail nav p { margin:14px 10px 4px; font-size:12px; color:#86a1a4 }
+  .rail nav p:first-child { margin-top:0 }
+  .rail button { all:unset; display:flex; justify-content:space-between; align-items:center; padding:7px 10px; border-radius:4px;
+                 cursor:pointer; color:#d9e4e4; font-size:14px }
+  .rail button:hover { background:#18393f }
+  .rail button[aria-selected=true] { background:#1d4a51; color:#fff; box-shadow:inset 3px 0 0 #7cc4c0 }
+  .rail button:focus-visible { outline:2px solid #7cc4c0; outline-offset:-2px }
+  .badge { background:#e8b54a; color:#2a1d00; border-radius:9px; padding:0 7px; font-size:12px; font-weight:700; min-width:20px; text-align:center }
+  .badge:empty { display:none }
+  .rail footer { margin-top:auto; padding:16px 20px 0; border-top:1px solid #24434a; font-size:12px; color:#86a1a4; line-height:1.45 }
+
+  /* Page */
+  .page { min-width:0; display:flex; flex-direction:column }
+  .topbar { display:flex; align-items:baseline; gap:24px; flex-wrap:wrap; padding:20px 32px 16px; border-bottom:1px solid var(--rule); background:var(--surface) }
+  .topbar h1 { margin:0; font-size:22px; font-weight:700; letter-spacing:-.01em }
+  .context { display:flex; gap:20px; flex-wrap:wrap; color:var(--ink-2); font-size:13px; margin-left:auto }
+  .context b { color:var(--ink); font-weight:600 }
+  main { padding:24px 32px 48px; max-width:1440px; width:100% }
+  section[hidden] { display:none }
+  .lede { color:var(--ink-2); margin:0 0 20px; max-width:80ch }
+
+  .panel { background:var(--surface); border:1px solid var(--rule); border-radius:4px; margin-bottom:20px }
+  .panel > header { display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; padding:14px 20px; border-bottom:1px solid var(--rule-2) }
+  .panel > header h2 { margin:0; font-size:15px; font-weight:600 }
+  .panel > header small { color:var(--ink-3); font-size:13px }
+  .panel > header .actions { margin-left:auto; display:flex; gap:8px; flex-wrap:wrap }
+  .panel .body { padding:16px 20px }
+  .panel.primary { border-top:3px solid var(--teal) }
+  .cols { display:grid; grid-template-columns:minmax(0,3fr) minmax(0,2fr); gap:20px; align-items:start }
+
+  /* Figures band: one row of facts, not a card per number */
+  .figures { display:flex; flex-wrap:wrap; margin:0 0 20px; background:var(--surface); border:1px solid var(--rule); border-radius:4px }
+  .figures div { padding:14px 20px; border-right:1px solid var(--rule-2); flex:1 1 150px }
+  .figures div:last-child { border-right:0 }
+  .figures dt { font-size:13px; color:var(--ink-2) }
+  .figures dd { margin:2px 0 0; font-size:24px; font-weight:600; letter-spacing:-.01em }
+
+  /* Tables */
+  .scroll { overflow-x:auto }
+  table { width:100%; border-collapse:collapse; font-size:13.5px }
+  th, td { text-align:left; padding:9px 12px; border-bottom:1px solid var(--rule-2); vertical-align:middle }
+  th { font-weight:600; color:var(--ink-2); font-size:12.5px; background:#f8faf9; border-bottom:1px solid var(--rule); white-space:nowrap }
+  td.num, th.num { text-align:right; white-space:nowrap }
+  .muted { color:var(--ink-3) }
+  .pos { color:var(--approve) } .neg { color:var(--reject) }
+  .id { color:var(--ink-3); font-weight:500 }
+  .spec { max-width:52ch }
+  .spec small { display:block; color:var(--ink-3); font-weight:400 }
+  code { font:12.5px var(--code); color:var(--ink-2) }
+
+  /* Status */
+  .status { display:inline-flex; align-items:center; gap:6px; font-size:12.5px; font-weight:600; padding:2px 9px; border-radius:3px; white-space:nowrap }
+  .status::before { content:""; width:7px; height:7px; border-radius:50%; background:currentColor }
+  .s-pending_approval { color:var(--pending); background:var(--pending-wash) }
+  .s-approved, .s-done { color:var(--approve); background:var(--approve-wash) }
+  .s-rejected, .s-rejected_by_human, .s-vetoed, .s-error { color:var(--reject); background:var(--reject-wash) }
+  .s-running, .s-queued, .s-evaluating { color:var(--teal); background:var(--teal-wash) }
+
+  /* Buttons and forms */
+  button.btn { font:600 13.5px var(--ui); border-radius:4px; padding:7px 14px; cursor:pointer; border:1px solid var(--rule); background:var(--surface); color:var(--ink); white-space:nowrap }
+  button.btn:hover { border-color:var(--ink-3) }
+  button.btn.solid { background:var(--teal); border-color:var(--teal); color:#fff }
+  button.btn.solid:hover { background:var(--teal-ink) }
+  button.btn.approve { background:var(--approve); border-color:var(--approve); color:#fff }
+  button.btn.reject { background:var(--reject); border-color:var(--reject); color:#fff }
+  button.btn:disabled { opacity:.5; cursor:default }
+  label.field { display:grid; gap:4px; font-size:13px; color:var(--ink-2); font-weight:500 }
+  input, textarea { font:14px var(--ui); color:var(--ink); padding:7px 10px; border:1px solid var(--rule); border-radius:4px; background:var(--surface) }
+  textarea { min-height:84px; resize:vertical }
+  .form-row { display:flex; gap:16px; align-items:end; flex-wrap:wrap }
+  .form-row input[type=number] { width:96px }
+  .check { display:flex; gap:8px; align-items:center; font-size:13.5px; color:var(--ink); padding-bottom:8px }
+
+  /* Review queue: the human gate is the centre of the product */
+  .queue { list-style:none; margin:0; padding:0 }
+  .queue li { display:grid; grid-template-columns:44px minmax(0,1fr) 220px auto; gap:20px; align-items:center; padding:16px 20px; border-bottom:1px solid var(--rule-2) }
+  .queue li:last-child { border-bottom:0 }
+  .queue .num-id { font-size:18px; font-weight:700; color:var(--ink-3) }
+  .queue .what { font-weight:600 }
+  .queue .why { color:var(--ink-2); font-size:13px; margin-top:2px }
+  .queue .warn { color:var(--reject); font-size:13px; margin-top:4px; font-weight:500 }
+  .queue li.empty, .empty { display:block; padding:24px 20px; color:var(--ink-2) }
+
+  /* Hurdle strip: in-sample and holdout t against the trial-adjusted hurdle */
+  .strip { display:block }
+  .strip .axis { stroke:var(--rule) } .strip .hurdle { stroke:var(--teal); stroke-dasharray:3 2 }
+  .strip text { font:11px var(--ui); fill:var(--ink-3) }
+  .key { display:flex; gap:14px; font-size:12px; color:var(--ink-3); flex-wrap:wrap; margin-left:auto }
+  .key i { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:5px; vertical-align:-1px }
+
+  /* Prose written by agents */
+  .prose { font:16px/1.6 var(--prose); color:var(--ink); max-width:72ch; white-space:pre-wrap }
+  .prose.small { font-size:15px }
+  .brief-pane { max-height:72vh; overflow:auto }
+  .md { white-space:normal } .md p, .md ul { margin:0 0 12px } .md ul { padding-left:20px } .md li { margin:2px 0 }
+  .md h3 { font:700 15px var(--ui); color:var(--ink); margin:20px 0 8px } .md h3:first-child { margin-top:0 }
+  .md table { font:13px var(--ui); margin:0 0 14px } .md td, .md th { padding:5px 10px }
+  .nowrap { white-space:nowrap }
+  details.row-detail summary { cursor:pointer; color:var(--teal); font-size:13px; font-weight:600; padding-bottom:8px }
+  .detail { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:24px; padding:4px 4px 12px }
+  h3 { font:600 13px var(--ui); color:var(--ink-2); margin:0 0 6px }
+  h3.gap { margin-top:16px }
+
+  /* Gates */
+  .gates { list-style:none; margin:0; padding:0; display:grid; gap:6px }
+  .gates li { display:flex; gap:8px; align-items:baseline; font-size:13.5px }
+  .gates li::before { content:"✓"; color:var(--approve); font-weight:700; width:14px }
+  .gates li.fail::before { content:"✕"; color:var(--reject) }
+  .gates li.fail { color:var(--reject) }
+
+  /* Trace */
+  .runs-list tr[data-r] { cursor:pointer }
+  .runs-list tr[aria-current=true] { background:var(--teal-wash) }
+  .trace { max-height:72vh; overflow:auto; padding:8px 20px 16px }
+  .ev { display:grid; grid-template-columns:118px minmax(0,1fr); gap:16px; padding:10px 0; border-bottom:1px solid var(--rule-2) }
+  .ev:last-child { border-bottom:0 }
+  .who { font-size:12.5px; font-weight:600; display:flex; flex-direction:column; gap:2px; border-left:3px solid var(--neutral); padding-left:8px }
+  .who small { font-weight:400; color:var(--ink-3) }
+  .ev .prose { font-size:14.5px }
+  .call { font-size:13px; color:var(--ink-2); margin-top:4px; overflow-wrap:anywhere }
+  .call code { color:var(--teal-ink); font-weight:600 }
+  .out { font-size:12.5px; color:var(--ink-3); margin-top:4px; overflow-wrap:anywhere; max-height:7.5em; overflow:hidden }
+  .err { color:var(--reject); font-weight:600 }
+
+  /* Knowledge graph */
+  .kg-wrap { display:grid; grid-template-columns:minmax(0,1fr) 300px; gap:20px }
+  #kgsvg { width:100%; height:68vh; display:block; background:var(--surface); border-radius:0 0 4px 4px }
+  #kgsvg text { font:11px var(--ui); fill:var(--ink-2); pointer-events:none }
+  #nodeinfo dl { display:grid; grid-template-columns:auto 1fr; gap:4px 12px; margin:0; font-size:13px }
+  #nodeinfo dt { color:var(--ink-3) } #nodeinfo dd { margin:0; overflow-wrap:anywhere }
+
+  /* Dialog and toast */
+  dialog { border:0; border-radius:6px; padding:0; width:min(720px, 94vw); box-shadow:0 24px 60px rgba(15,42,47,.35); color:var(--ink) }
+  dialog::backdrop { background:rgba(15,42,47,.45) }
+  dialog header { padding:18px 24px 12px; border-bottom:1px solid var(--rule-2) }
+  dialog header h2 { margin:0; font-size:18px }
+  dialog header p { margin:4px 0 0; color:var(--ink-2); font-size:14px }
+  .dossier { padding:16px 24px; display:grid; gap:16px; max-height:50vh; overflow:auto }
+  .stats { display:grid; grid-template-columns:repeat(4, auto); gap:2px 16px; font-size:13px; justify-content:start }
+  .stats span:nth-child(4n+1) { font-weight:600 }
+  dialog form { padding:16px 24px 20px; border-top:1px solid var(--rule-2); display:grid; gap:12px; background:#f8faf9 }
+  dialog .buttons { display:flex; gap:10px; justify-content:flex-end; flex-wrap:wrap }
+  .toast { position:fixed; right:24px; bottom:24px; background:var(--ink); color:#fff; padding:10px 16px; border-radius:4px; font-size:14px; opacity:0; transform:translateY(8px); transition:.2s; pointer-events:none }
+  .toast.show { opacity:1; transform:none }
+  @media (prefers-reduced-motion: reduce) { .toast { transition:none } }
+
+  @media (max-width: 1000px) {
+    body { grid-template-columns:minmax(0,1fr) }
+    .rail { position:static; height:auto; flex-direction:row; flex-wrap:wrap; align-items:center; padding:10px 0 }
+    .brand { border:0; padding:0 16px } .rail nav { display:flex; flex-wrap:wrap; padding:4px 8px } .rail nav p, .rail footer { display:none }
+    .cols, .kg-wrap, .detail { grid-template-columns:minmax(0,1fr) !important }
+    .queue li { grid-template-columns:36px minmax(0,1fr) } .queue li > :nth-child(n+3) { grid-column:2 }
+    .topbar, main { padding-left:16px; padding-right:16px }
+    .ev { grid-template-columns:1fr; gap:6px }
+  }
+</style>
+</head>
+<body>
+<aside class="rail">
+  <div class="brand"><b>Fixed-Income Research OS</b><span>Agentic research desk prototype</span></div>
+  <nav role="tablist" aria-label="Sections">
+    <p>Desk</p>
+    <button role="tab" data-t="overview" aria-selected="true">Overview</button>
+    <button role="tab" data-t="trials" aria-selected="false">Hypotheses <span class="badge" id="navbadge" aria-label="awaiting review"></span></button>
+    <button role="tab" data-t="signals" aria-selected="false">Signals and markets</button>
+    <p>Research</p>
+    <button role="tab" data-t="run" aria-selected="false">Research runs</button>
+    <button role="tab" data-t="kg" aria-selected="false">Knowledge graph</button>
+  </nav>
+  <footer>Public data only: FRED, SEC EDGAR, news headlines. Research output, not investment advice. No agent can place trades.</footer>
+</aside>
+
+<div class="page">
+  <div class="topbar">
+    <h1 id="pagetitle">Overview</h1>
+    <div class="context"><span>Market data as of <b id="asof">–</b></span><span>Last run <b id="lastrun">–</b></span></div>
+  </div>
+  <main>
+    <section id="overview">
+      <div class="panel primary">
+        <header><h2>Awaiting your decision</h2><small id="qcount"></small>
+          <div class="key"><span><i style="background:#fff;box-shadow:inset 0 0 0 2px var(--ink-2)"></i>In-sample t</span><span><i style="background:var(--teal)"></i>Holdout t</span><span><i style="border-radius:0;width:2px;background:var(--teal)"></i>Hurdle</span></div>
+        </header>
+        <ul class="queue" id="queue"></ul>
+      </div>
+      <dl class="figures" id="figures"></dl>
+      <div class="cols">
+        <div class="panel"><header><h2>Latest desk brief</h2><small id="briefmeta">Written by the briefing agent</small></header>
+          <div class="body brief-pane"><div class="prose md" id="brief">No completed run yet. Start one from Research runs.</div></div></div>
+        <div class="panel"><header><h2>How the agents acted in the latest research cycle</h2><small id="agencymeta"></small></header>
+          <div class="body" id="agency"></div></div>
+      </div>
+    </section>
+
+    <section id="trials" hidden>
+      <p class="lede">Every hypothesis the researcher sent to the holdout test. Each one is tested on held-out data once, and the hurdle rises with every specification tried, so later ideas must clear a higher bar. Only a named reviewer can approve.</p>
+      <div class="panel">
+        <header><h2>Submitted hypotheses</h2><small id="ntr"></small>
+          <div class="actions" role="group" aria-label="Filter by status" id="filters"></div></header>
+        <div class="scroll"><table id="trialtab"></table></div>
+      </div>
+    </section>
+
+    <section id="signals" hidden>
+      <div class="panel"><header><h2>Hypothesis signals today</h2><small>Approved and awaiting review</small></header>
+        <div class="scroll"><table id="sigtab"></table></div></div>
+      <div class="cols">
+        <div class="panel"><header><h2>Market snapshot</h2><small>FRED, daily</small></header><div class="scroll"><table id="mkttab"></table></div></div>
+        <div class="panel"><header><h2>Theme pressure, last 14 days</h2><small>Typed news events, live only</small></header><div class="scroll"><table id="themetab"></table></div></div>
+      </div>
+    </section>
+
+    <section id="run" hidden>
+      <div class="panel">
+        <header><h2>Start a research cycle</h2><small>The knowledge, researcher, evaluator and briefing agents run in turn. Uses the model API and costs money.</small></header>
+        <div class="body form-row">
+          <label class="field">Holdout submissions allowed<input id="subs" type="number" value="3" min="1" max="10"></label>
+          <label class="field">News documents to read<input id="docs" type="number" value="60" min="0" max="200"></label>
+          <label class="check"><input id="offline" type="checkbox"> Use saved data snapshots (offline)</label>
+          <button class="btn solid" id="go">Start cycle</button>
+          <span id="runmsg" role="status" style="color:var(--ink-2);padding-bottom:8px"></span>
+        </div>
+      </div>
+      <div class="cols" style="grid-template-columns:minmax(0,2fr) minmax(0,5fr)">
+        <div class="panel"><header><h2>Runs</h2></header><div class="scroll"><table class="runs-list" id="runs"></table></div></div>
+        <div class="panel"><header><h2>Decision trace</h2><small id="traceid"></small></header><div class="trace" id="trace"></div></div>
+      </div>
+    </section>
+
+    <section id="kg" hidden>
+      <div class="kg-wrap">
+        <div class="panel" style="margin:0"><header><h2>Issuers, themes, events and series</h2><div class="key" id="legend"></div></header><svg id="kgsvg" role="img" aria-label="Knowledge graph"></svg></div>
+        <div class="panel" style="margin:0"><header><h2>Selected node</h2></header><div class="body" id="nodeinfo"><p style="color:var(--ink-2);margin:0">Click a node to see its details. Drag to rearrange, scroll to zoom.</p></div></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<dialog id="review" aria-labelledby="rv-title">
+  <header><h2 id="rv-title"></h2><p id="rv-sub"></p></header>
+  <div class="dossier" id="rv-body"></div>
+  <form method="dialog" id="rv-form">
+    <label class="field">Reviewer name, recorded in the audit trail<input id="rv-name" required autocomplete="name"></label>
+    <label class="field"><span>Note <span id="rv-noteneed" style="font-weight:400"></span></span><textarea id="rv-note" placeholder="Why you made this decision"></textarea></label>
+    <div class="buttons"><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn" id="rv-switch" type="button"></button><button class="btn" id="rv-go" value="go"></button></div>
+  </form>
+</dialog>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const get = u => fetch(u).then(r => r.json());
+// Minimal markdown for agent briefs (headings, tables, lists, bold). Escapes first, so model text cannot inject HTML.
+function md(src) {
+  const inl = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+  const out = []; let tbl = null, ul = null;
+  const flush = () => { if (tbl) out.push(`<div class="scroll"><table>${tbl.join("")}</table></div>`); if (ul) out.push(`<ul>${ul.join("")}</ul>`); tbl = ul = null; };
+  for (const line of src.split("\n")) {
+    const t = line.trim();
+    if (t.startsWith("|")) {
+      if (/^\|[\s|:-]+\|$/.test(t)) continue;
+      if (!tbl) { flush(); tbl = []; }
+      const cells = t.slice(1, -1).split("|").map(c => inl(c.trim())), tag = tbl.length ? "td" : "th";
+      tbl.push(`<tr>${cells.map(c => `<${tag}>${c}</${tag}>`).join("")}</tr>`); continue;
+    }
+    if (/^[-*] /.test(t)) { if (!ul) { flush(); ul = []; } ul.push(`<li>${inl(t.slice(2))}</li>`); continue; }
+    flush();
+    if (/^#{1,3} /.test(t)) out.push(`<h3>${inl(t.replace(/^#+ /, ""))}</h3>`);
+    else if (t) out.push(`<p>${inl(t)}</p>`);
+  }
+  flush(); return out.join("");
+}
+const n = (v, d = 2) => v == null || v === "" ? "–" : (+v).toFixed(d);
+// Market moves stay uncoloured: a rise in yields or spreads is not good or bad by itself.
+const plus = (v, d = 0) => v == null ? "–" : `${v > 0 ? "+" : ""}${(+v).toFixed(d)}`;
+const signed = (v, d = 0) => v == null ? "–" : `<span class="${v > 0 ? "pos" : v < 0 ? "neg" : ""}">${v > 0 ? "+" : ""}${(+v).toFixed(d)}</span>`;
+const STATUS = {pending_approval: "Awaiting review", approved: "Approved", rejected: "Failed gates", vetoed: "Vetoed by evaluator",
+  rejected_by_human: "Rejected by reviewer", evaluating: "Evaluating", done: "Complete", running: "Running", queued: "Queued", error: "Error"};
+const status = s => `<span class="status s-${esc(s)}">${esc(STATUS[s] || s)}</span>`;
+const SER = {DGS2: "2Y Treasury yield", DGS10: "10Y Treasury yield", DGS30: "30Y Treasury yield", T10Y2Y: "2s10s curve",
+  T10Y3M: "3m10y curve", DFF: "Fed funds rate", T10YIE: "10Y breakeven inflation", VIXCLS: "VIX",
+  BAA10Y: "Baa spread to 10Y", AAA10Y: "Aaa spread to 10Y", BAMLC0A0CM: "IG OAS (ICE BofA)", BAMLH0A0HYM2: "HY OAS (ICE BofA)",
+  EDGAR_8K_ALL: "8-K filings, all items", EDGAR_DEBT_ISSUE: "8-K debt issuance", EDGAR_MGMT_CHANGE: "8-K management changes", EDGAR_DISTRESS: "8-K distress items"};
+const ser = id => SER[id] || id;
+const TRANSFORM = {level_z: "z-scored level", change: "change", change_z: "z-scored change"};
+const GATES = {is_significant_after_deflation: "In-sample t clears the trial-adjusted hurdle", oos_sample_size: "Enough holdout observations",
+  oos_same_sign: "Holdout correlation has the same sign", "oos_t_above_1.5": "Holdout t above 1.5",
+  not_redundant: "Not a duplicate of an approved or pending signal"};
+const AGENT = {knowledge: "#0e5e66", researcher: "#3e4c8a", evaluator: "#8c6410", evaluator_is: "#8c6410", briefer: "#2f7a4e", human: "#a23b33"};
+
+// "PROMOTE, with conditions." -> " with conditions": the qualifier on the evaluator's verdict, if it gave one
+const condition = c => { const m = /^\s*(promote|reject)\b[\s,:;-]*([^\n.]{0,60})/i.exec(c || ""); return m && m[2] ? " " + m[2].trim() : ""; };
+const specText = s => `${s.window}-day ${TRANSFORM[s.transform] || s.transform} in ${ser(s.feature)}`;
+const specLine = s => `${esc(specText(s))} predicts ${s.direction > 0 ? "a same-direction" : "an opposite-direction"} move in ${esc(ser(s.target))} over ${s.horizon} days`
+  + (s.regime ? `<small>Only when the ${esc(s.regime.window)}-day ${esc(TRANSFORM[s.regime.transform] || s.regime.transform)} in ${esc(ser(s.regime.feature))} is ${esc(s.regime.op)} ${esc(s.regime.threshold)}</small>` : "");
+
+function strip(o, w = 200) {
+  const is = o.is?.t, oos = o.oos?.t, h = o.hurdle_t;
+  if (is == null) return "";
+  const max = Math.max(4, Math.abs(is) + .5, Math.abs(oos ?? 0) + .5, (h ?? 0) + .5), x = v => 8 + (w - 16) * Math.min(Math.abs(v), max) / max;
+  return `<svg class="strip" width="${w}" height="34" role="img" aria-label="In-sample t ${n(is)}, holdout t ${n(oos)}, hurdle ${n(h)}">
+    <line class="axis" x1="8" x2="${w - 8}" y1="14" y2="14"/>
+    ${h != null ? `<line class="hurdle" x1="${x(h)}" x2="${x(h)}" y1="4" y2="24"/><text x="${x(h)}" y="33" text-anchor="middle">${n(h)}</text>` : ""}
+    <circle cx="${x(is)}" cy="14" r="5" fill="#fff" stroke="var(--ink-2)" stroke-width="2"/>
+    ${oos != null ? `<circle cx="${x(oos)}" cy="14" r="5" fill="var(--teal)"/>` : ""}
+    <text x="8" y="33">0</text></svg>`;
+}
+// Same feature, transform, window and filter = the same bet, whatever the target.
+const sameInput = (t, others) => others.find(u => ["feature", "transform", "window"].every(k => u.spec[k] === t.spec[k]) && JSON.stringify(u.spec.regime) === JSON.stringify(t.spec.regime));
+const failedGates = o => Object.entries(o.gates || {}).filter(([, v]) => !v).map(([k]) => k);
+const gateList = o => `<ul class="gates">${Object.entries(o.gates || {}).map(([k, v]) => `<li class="${v ? "" : "fail"}">${esc(GATES[k] || k)}</li>`).join("")}</ul>`;
+
+let TRIALS = [], filter = "all";
+const toast = m => { const t = $("#toast"); t.textContent = m; t.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("show"), 4000); };
+
+const PAGES = {overview: "Overview", trials: "Hypotheses", signals: "Signals and markets", run: "Research runs", kg: "Knowledge graph"};
+function show(t) {
+  document.querySelectorAll(".rail button").forEach(x => x.setAttribute("aria-selected", x.dataset.t === t));
+  document.querySelectorAll("main section").forEach(s => s.hidden = s.id !== t);
+  $("#pagetitle").textContent = PAGES[t];
+  ({overview, run: runs, trials, kg, signals})[t]();
+}
+document.querySelectorAll(".rail button").forEach(b => b.onclick = () => show(b.dataset.t));
+
+async function loadTrials() {
+  const tr = await get("/api/trials");
+  TRIALS = tr.trials;
+  $("#navbadge").textContent = TRIALS.filter(t => t.status === "pending_approval").length || "";
+  return tr;
+}
+
+async function context() {
+  const [rs, sg] = await Promise.all([get("/api/runs"), get("/api/signals")]);
+  $("#asof").textContent = Object.values(sg.market || {}).map(v => v.as_of).sort().pop() || "–";
+  const done = rs.find(r => r.status === "done");
+  $("#lastrun").textContent = done ? `${done.id}, ${(done.finished || "").replace("T", " ").slice(0, 16)}` : "none yet";
+  return {rs, done};
+}
+
+async function overview() {
+  const [{rs, done}, tr] = await Promise.all([context(), loadTrials()]);
+  const pend = TRIALS.filter(t => t.status === "pending_approval");
+  $("#qcount").textContent = pend.length ? `${pend.length} passed the evaluator and need a named reviewer` : "";
+  $("#queue").innerHTML = pend.length ? pend.map(t => {
+    const o = t.oos_stats || {}, twin = sameInput(t, TRIALS.filter(u => u.id !== t.id && ["pending_approval", "approved"].includes(u.status)));
+    return `<li><span class="num-id">#${t.id}</span>
+      <div><div class="what spec">${specLine(t.spec)}</div>
+        <div class="why">Holdout correlation ${n(o.oos?.ic, 3)} over ${o.oos?.n ?? "–"} periods, ${esc(o.oos?.start)} to ${esc(o.oos?.end)}. </div>
+        <div class="why"><b>The evaluator recommends ${t.verdict?.evaluator === "promote" ? "approval" : "rejection"}${esc(condition(t.critique))}.</b> Its reasoning is in the review.</div>
+        ${twin ? `<div class="warn">Uses the same input signal as #${twin.id}. They are one bet, so approve at most one.</div>` : ""}</div>
+      ${strip(o, 220)}
+      <button class="btn solid" data-review="${t.id}">Review #${t.id}</button></li>`;
+  }).join("") : `<li class="empty">Nothing is waiting for review. New hypotheses appear here when they pass the evaluator.</li>`;
+  $("#queue").querySelectorAll("[data-review]").forEach(b => b.onclick = () => openReview(+b.dataset.review));
+
+  const by = s => TRIALS.filter(t => t.status === s).length;
+  const hurdle = Math.max(0, ...TRIALS.map(t => t.oos_stats?.hurdle_t || 0));
+  $("#figures").innerHTML = [["Specifications tested", tr.distinct_specs_tested], ["Sent to holdout", TRIALS.length],
+    ["Approved signals", by("approved")], ["Hurdle t at last submission", hurdle ? n(hurdle) : "–"], ["Research runs", rs.length]]
+    .map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
+
+  if (!done) return;
+  const cyc = rs.find(x => x.status === "done" && x.kind === "cycle") || done;
+  const [r, a] = await Promise.all([get("/api/runs/" + done.id), get("/api/agency?run_id=" + cyc.id)]);
+  $("#brief").innerHTML = r.summary ? md(r.summary) : "The briefing agent wrote nothing for this run.";
+  $("#briefmeta").textContent = `Run ${done.id}, written by the briefing agent`;
+  $("#agencymeta").textContent = `Run ${cyc.id}`;
+  const rows = [["Agents given a goal, not a script", new Set(a.goal_directed.map(g => g.agent)).size],
+    ["Tool calls chosen by the model", a.autonomous_tool_choices], ["Reads of past research and the graph", a.memory_reads],
+    ["Times it asked the allocator where to search", a.allocator_calls], ["In-sample tests it ran", a.in_sample_explorations],
+    ["Hypotheses sent to holdout", a.submissions], ["Revisions after a rejection", a.revisions_after_rejection.length],
+    ["Tool errors returned to the model", a.tool_errors_returned_to_model], ["Errors followed by a successful retry", a.tool_errors_then_recovered], ["Evaluator vetoes, all runs", a.evaluator_vetoes]];
+  $("#agency").innerHTML = `<table><tbody>${rows.map(([k, v]) => `<tr><td>${k}</td><td class="num">${esc(v)}</td></tr>`).join("")}</tbody></table>
+    <p class="muted" style="margin:10px 0 0;font-size:13px">Agents that ran: ${esc([...new Set(a.goal_directed.map(g => g.agent))].join(", "))}</p>
+    <h3 class="gap">Order of the researcher's tool calls</h3>
+    <div class="call">${(a.tool_sequence_by_agent.researcher || []).map(x => `<code>${esc(x)}</code>`).join(", ")}</div>`;
+}
+
+async function trials() {
+  const tr = await loadTrials();
+  $("#ntr").textContent = `${TRIALS.length} submitted from ${tr.distinct_specs_tested} specifications tested`;
+  const counts = TRIALS.reduce((m, t) => (m[t.status] = (m[t.status] || 0) + 1, m), {});
+  $("#filters").innerHTML = [["all", `All (${TRIALS.length})`], ...Object.entries(counts).map(([s, c]) => [s, `${STATUS[s] || s} (${c})`])]
+    .map(([s, l]) => `<button class="btn${filter === s ? " solid" : ""}" aria-pressed="${filter === s}" data-f="${esc(s)}">${esc(l)}</button>`).join("");
+  $("#filters").querySelectorAll("button").forEach(b => b.onclick = () => { filter = b.dataset.f; trials(); });
+  const rows = TRIALS.filter(t => filter === "all" || t.status === filter);
+  $("#trialtab").innerHTML = `<thead><tr><th>#</th><th>Hypothesis</th><th>t-stats vs hurdle</th><th class="num">Holdout IC</th><th class="num">Holdout spread (bp)</th><th>Gates</th><th>Status</th><th>Decision</th></tr></thead><tbody>` +
+    (rows.length ? rows.map(t => {
+      const o = t.oos_stats || {}, f = failedGates(o);
+      const decision = t.status === "pending_approval" ? `<button class="btn solid" data-review="${t.id}">Review</button>`
+        : t.reviewer ? `<span class="muted">${esc(t.reviewer.split(" @ ")[0])}</span>` : `<span class="muted">–</span>`;
+      return `<tr><td class="id">${t.id}</td>
+        <td class="spec">${specLine(t.spec)}<small>Family ${esc(t.family)}</small></td>
+        <td>${strip(o, 180)}</td><td class="num">${n(o.oos?.ic, 3)}</td><td class="num">${signed(o.oos?.spread_bp, 1)}</td>
+        <td class="nowrap">${o.gates ? (f.length ? `<span class="neg">${f.length} failed</span>` : "All passed") : "–"}</td>
+        <td>${status(t.status)}</td><td>${decision}</td></tr>
+        <tr><td></td><td colspan="7" style="padding-top:0"><details class="row-detail"><summary>Rationale, evaluator critique and gates</summary>
+          <div class="detail"><div><h3>Researcher's rationale</h3><div class="prose small">${esc(t.rationale)}</div></div>
+          <div><h3>Evaluator's critique</h3><div class="prose small">${esc(t.critique)}</div><h3 class="gap">Gates</h3>${gateList(o)}
+          ${t.reviewer ? `<h3 class="gap">Reviewer</h3><div>${esc(t.reviewer)}</div>` : ""}</div></div></details></td></tr>`;
+    }).join("") : `<tr><td colspan="8" class="empty">No hypotheses with this status.</td></tr>`) + "</tbody>";
+  $("#trialtab").querySelectorAll("[data-review]").forEach(b => b.onclick = () => openReview(+b.dataset.review));
+}
+
+let reviewing = null, decision = null;
+function openReview(id) {
+  const t = TRIALS.find(x => x.id === id); if (!t) return;
+  reviewing = t;
+  const o = t.oos_stats || {}, st = (k, s) => s ? `<span>${k}</span><span>IC ${n(s.ic, 3)}</span><span>t ${n(s.t)}</span><span>${s.n} periods, ${esc(s.start)} to ${esc(s.end)}</span>` : "";
+  $("#rv-title").textContent = `Review hypothesis #${t.id}`;
+  $("#rv-sub").innerHTML = specLine(t.spec);
+  $("#rv-body").innerHTML = `<div style="display:flex;gap:24px;flex-wrap:wrap;align-items:center">${strip(o, 260)}<div class="stats">${st("In-sample", o.is)}${st("Holdout", o.oos)}</div></div>
+    ${o.reevaluated ? `<p class="muted small" style="margin:0">Re-evaluated ${esc(o.reevaluated.at.slice(0, 10))}: ${esc(o.reevaluated.reason)}. Before: in-sample t ${n(o.reevaluated.previous?.is?.t)}, holdout IC ${n(o.reevaluated.previous?.oos?.ic, 3)}, t ${n(o.reevaluated.previous?.oos?.t)}.</p>` : ""}
+    <div><h3>Gates (hurdle t ${n(o.hurdle_t)} after ${o.n_trials} specifications)</h3>${gateList(o)}</div>
+    <div><h3>Evaluator's critique</h3><div class="prose small">${esc(t.critique)}</div></div>
+    <div><h3>Researcher's rationale</h3><div class="prose small">${esc(t.rationale)}</div></div>`;
+  $("#rv-name").value = localStorage.getItem("reviewer") || "";
+  $("#rv-note").value = "";
+  setDecision(failedGates(o).length ? "reject" : "approve");
+  $("#review").showModal();
+}
+function setDecision(d) {
+  decision = d;
+  const word = x => x === "approve" ? "Approve" : "Reject", other = d === "approve" ? "reject" : "approve";
+  $("#rv-go").className = `btn ${d}`; $("#rv-go").textContent = `${word(d)} #${reviewing.id}`;
+  $("#rv-switch").textContent = `${word(other)} instead`; $("#rv-switch").onclick = () => setDecision(other);
+  $("#rv-note").required = d === "reject";
+  $("#rv-noteneed").textContent = d === "reject" ? "(required to reject)" : "(optional)";
+}
+$("#rv-form").onsubmit = async e => {
+  if (e.submitter?.value !== "go") return;
+  e.preventDefault();
+  const reviewer = $("#rv-name").value.trim(), note = $("#rv-note").value.trim();
+  localStorage.setItem("reviewer", reviewer);
+  const r = await fetch(`/api/trials/${reviewing.id}/review`, {method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({reviewer, decision, note})});
+  const j = await r.json();
+  if (!r.ok) { toast(`Not saved: ${j.detail}`); return; }
+  $("#review").close();
+  toast(`${decision === "approve" ? "Approved" : "Rejected"} #${reviewing.id}. Recorded under ${reviewer}.`);
+  show(document.querySelector(".rail button[aria-selected=true]").dataset.t);
+};
+
+let current = null, lastAudit = 0, timer = null;
+async function runs() {
+  context();
+  const rs = await get("/api/runs");
+  $("#runs").innerHTML = `<thead><tr><th>Run</th><th>Status</th><th>Started</th></tr></thead><tbody>` + (rs.length ? rs.map(r =>
+    `<tr data-r="${esc(r.id)}" tabindex="0" aria-current="${r.id === current}"><td class="id">${esc(r.id)}${r.kind !== "cycle" ? `<small class="muted"> ${esc(r.kind === "reevaluation" ? "re-evaluation" : r.kind)}</small>` : ""}</td><td>${status(r.status)}</td><td class="muted nowrap">${esc((r.started || "").replace("T", " ").slice(5, 16))}</td></tr>`).join("")
+    : `<tr><td colspan="3" class="empty">No runs yet. Start one above.</td></tr>`) + "</tbody>";
+  $("#runs").querySelectorAll("tr[data-r]").forEach(tr => tr.onclick = tr.onkeydown = e => { if (e.type === "keydown" && e.key !== "Enter") return; watch(tr.dataset.r); runs(); });
+  if (!current && rs[0]) { watch(rs[0].id); runs(); }
+}
+function watch(id) {
+  current = id; lastAudit = 0; $("#trace").innerHTML = ""; $("#traceid").textContent = `Run ${id}. Every row is an audit record.`;
+  clearInterval(timer); poll(); timer = setInterval(poll, 2500);
+}
+async function poll() {
+  const rows = await get(`/api/audit?run_id=${current}&after=${lastAudit}`);
+  for (const r of rows) {
+    lastAudit = r.id; const p = r.payload; let body;
+    if (r.kind === "llm") body = (p.text ? `<div class="prose">${esc(p.text)}</div>` : "") + (p.tool_calls || []).map(c => `<div class="call">Calls <code>${esc(c.name)}</code> ${esc(JSON.stringify(c.input)).slice(0, 260)}</div>`).join("");
+    else if (r.kind === "tool") body = `<div class="call"><code>${esc(p.name)}</code> ${p.is_error ? `<span class="err">returned an error</span>` : "returned"}</div><div class="out">${esc(p.output).slice(0, 500)}</div>`;
+    else if (r.kind === "goal") body = `<div><b>Goal.</b> ${esc(p.goal).slice(0, 700)}</div>`;
+    else if (r.kind === "reevaluation") body = `<div><b>Re-evaluating hypothesis #${esc(p.trial_id)}.</b> ${esc(p.reason)}. The earlier results are kept in this record.</div>`;
+    else if (r.kind === "review") body = `<div><b>${esc(STATUS[p.status] || p.status)}</b>, hypothesis #${esc(p.trial_id)}. ${esc(p.note)}</div>`;
+    else body = `<div class="out">${esc(JSON.stringify(p)).slice(0, 400)}</div>`;
+    const kind = {llm: "model turn", tool: "tool result", goal: "goal set", ingest: "data load", review: "human review", reevaluation: "re-evaluation"}[r.kind] || r.kind;
+    $("#trace").insertAdjacentHTML("beforeend", `<div class="ev"><div class="who" style="border-color:${AGENT[r.agent] || "var(--neutral)"}">${esc(r.agent)}<small>${esc(kind)}</small><small>#${r.id}, ${esc((r.ts || "").slice(11, 19))}</small></div><div>${body}</div></div>`);
+  }
+  const run = await get("/api/runs/" + current);
+  if (run.status === "done" || run.status === "error") { clearInterval(timer); $("#go").disabled = false; }
+}
+$("#go").onclick = async () => {
+  $("#go").disabled = true;
+  const r = await fetch("/api/cycle", {method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({submissions: +$("#subs").value, docs: +$("#docs").value, offline: $("#offline").checked})});
+  const j = await r.json();
+  if (!r.ok) { $("#runmsg").textContent = j.detail; $("#go").disabled = false; return; }
+  $("#runmsg").textContent = `Started run ${j.run_id}. The trace updates as the agents work.`; watch(j.run_id); runs();
+};
+
+const KGC = {issuer: "#0e5e66", sector: "#7b8893", theme: "#8c6410", series: "#3e4c8a"};
+const nodeColor = d => d.type !== "event" ? KGC[d.type] || "#999" : d.props?.credit_direction === "negative" ? "#a23b33" : d.props?.credit_direction === "positive" ? "#2f7a4e" : "#9aa5ae";
+const nodeName = d => d.type === "series" ? ser(d.label) : d.label.replace(/_/g, " ");
+async function kg() {
+  context();
+  const g = await get("/api/kg?limit=500");
+  $("#legend").innerHTML = [["Issuer", KGC.issuer], ["Sector", KGC.sector], ["Theme", KGC.theme], ["Series", KGC.series], ["Credit-negative event", "#a23b33"], ["Credit-positive event", "#2f7a4e"], ["Other event", "#9aa5ae"]]
+    .map(([k, c]) => `<span><i style="background:${c}"></i>${k}</span>`).join("");
+  const svg = d3.select("#kgsvg"); svg.selectAll("*").remove();
+  const W = svg.node().clientWidth, H = svg.node().clientHeight, root = svg.append("g");
+  svg.call(d3.zoom().scaleExtent([.3, 4]).on("zoom", e => root.attr("transform", e.transform)));
+  const ids = new Set(g.nodes.map(x => x.id));
+  const links = g.edges.filter(e => ids.has(e.src) && ids.has(e.dst)).map(e => ({source: e.src, target: e.dst, rel: e.rel}));
+  const sim = d3.forceSimulation(g.nodes).force("link", d3.forceLink(links).id(d => d.id).distance(48))
+    .force("charge", d3.forceManyBody().strength(-45)).force("x", d3.forceX(W / 2).strength(.07)).force("y", d3.forceY(H / 2).strength(.09)).force("collide", d3.forceCollide(9));
+  const l = root.append("g").attr("stroke", "#d5dbdf").selectAll("line").data(links).join("line");
+  const c = root.append("g").selectAll("circle").data(g.nodes).join("circle")
+    .attr("r", d => d.type === "event" ? 4 : d.type === "issuer" ? 8 : 7).attr("fill", nodeColor).attr("stroke", "#fff").attr("stroke-width", 1.5).style("cursor", "pointer")
+    .on("click", (e, d) => info(d, links))
+    .call(d3.drag().on("start", (e, d) => { sim.alphaTarget(.3).restart(); d.fx = d.x; d.fy = d.y; })
+      .on("drag", (e, d) => { d.fx = e.x; d.fy = e.y; }).on("end", (e, d) => { sim.alphaTarget(0); d.fx = d.fy = null; }));
+  c.append("title").text(d => `${d.type}: ${nodeName(d)}`);
+  const t = root.append("g").selectAll("text").data(g.nodes.filter(d => d.type !== "event")).join("text").text(nodeName).attr("dx", 11).attr("dy", 4);
+  sim.on("tick", () => {
+    l.attr("x1", d => d.source.x).attr("y1", d => d.source.y).attr("x2", d => d.target.x).attr("y2", d => d.target.y);
+    c.attr("cx", d => d.x).attr("cy", d => d.y); t.attr("x", d => d.x).attr("y", d => d.y);
+  });
+}
+function info(d, links) {
+  const nb = links.filter(e => e.source.id === d.id || e.target.id === d.id)
+    .map(e => e.source.id === d.id ? `${e.rel.replace(/_/g, " ")} ${nodeName(e.target)}` : `${nodeName(e.source)} ${e.rel.replace(/_/g, " ")}`);
+  const props = Object.entries(d.props || {}).map(([k, v]) => `<dt>${esc(k.replace(/_/g, " "))}</dt><dd>${k === "url" && /^https?:/.test(v) ? `<a href="${esc(v)}" target="_blank" rel="noopener">Open source</a>` : esc(Array.isArray(v) ? v.join(", ") : v)}</dd>`).join("");
+  $("#nodeinfo").innerHTML = `<h3 style="margin:0 0 2px;font-size:15px;color:var(--ink)">${esc(nodeName(d))}</h3>
+    <p style="margin:0 0 12px;color:var(--ink-3);font-size:13px">${esc(d.type)}</p><dl>${props}</dl>
+    <h3 class="gap">Links (${nb.length})</h3>
+    <ul style="margin:0;padding-left:18px;font-size:13px;max-height:30vh;overflow:auto">${nb.slice(0, 40).map(x => `<li>${esc(x)}</li>`).join("")}</ul>`;
+}
+
+const zbar = z => {
+  if (z == null) return "";
+  const w = Math.min(Math.abs(z), 3) / 3 * 40;
+  return `<svg width="84" height="10" aria-hidden="true" style="vertical-align:middle;margin-left:8px"><line x1="42" x2="42" y1="0" y2="10" stroke="var(--rule)"/>
+    <rect x="${z < 0 ? 42 - w : 42}" y="2" width="${w}" height="6" fill="${Math.abs(z) >= 2 ? "var(--teal)" : "var(--neutral)"}"/></svg>`;
+};
+async function signals() {
+  context();
+  const s = await get("/api/signals");
+  $("#sigtab").innerHTML = `<thead><tr><th>#</th><th>Hypothesis</th><th>Status</th><th class="num">Signal today (z vs history)</th><th>What it implies</th><th class="num">Holdout IC</th><th class="num">Holdout spread (bp)</th></tr></thead><tbody>` +
+    (s.signals.length ? s.signals.map(x => `<tr><td class="id">${x.trial_id}</td><td class="spec">${specLine(x.spec)}</td><td>${status(x.status)}</td>
+      <td class="num">${plus(x.signal_z_hist, 2)}${zbar(x.signal_z_hist)}</td><td>${esc(String(x.implied || "").replace(/^(\w+)/, m => ser(m)).replace(/(\d+)bd/, "$1 business days"))}</td>
+      <td class="num">${n(x.oos_ic, 3)}</td><td class="num">${signed(x.oos_spread_bp, 1)}</td></tr>`).join("")
+      : `<tr><td colspan="7" class="empty">No approved or pending hypotheses yet. Signals appear here once a hypothesis passes the evaluator.</td></tr>`) + "</tbody>";
+  $("#mkttab").innerHTML = `<thead><tr><th>Series</th><th class="num">Last</th><th class="num">20-day change</th><th class="num">z vs 1 year</th></tr></thead><tbody>` +
+    Object.entries(s.market).map(([k, v]) => `<tr><td>${esc(ser(k))} <span class="muted">${esc(k)}</span></td><td class="num">${n(v.last)}</td>
+      <td class="num">${v.chg_20d_pts != null ? `${plus(v.chg_20d_pts, 2)} pts` : `${plus(v.chg_20d_bp)} bp`}</td><td class="num">${plus(v.z_1y, 2)}${zbar(v.z_1y)}</td></tr>`).join("") + "</tbody>";
+  const th = Object.entries(s.theme_pressure_14d).sort((a, b) => (b[1].negative - b[1].positive) - (a[1].negative - a[1].positive));
+  $("#themetab").innerHTML = `<thead><tr><th>Theme</th><th class="num">Credit-positive</th><th class="num">Credit-negative</th><th class="num">Neutral</th></tr></thead><tbody>` +
+    (th.length ? th.map(([k, v]) => `<tr><td>${esc(k.replace("theme:", "").replace(/_/g, " "))}</td><td class="num pos">${v.positive}</td><td class="num neg">${v.negative}</td><td class="num muted">${v.neutral}</td></tr>`).join("")
+      : `<tr><td colspan="4" class="empty">No typed news events in the last 14 days.</td></tr>`) + "</tbody>";
+}
+
+overview();
+</script>
+</body>
+</html>
