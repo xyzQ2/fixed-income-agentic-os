@@ -10,6 +10,14 @@ A working prototype of an agentic research system for the fixed-income desk of a
 >
 > Proprietary: all rights reserved. See [LICENSE](LICENSE). The repository is visible for review only; no permission is granted to use, copy, modify or distribute it.
 
+## Screenshots
+
+![Overview: a hypothesis awaiting review, desk figures, the latest brief and agent activity](docs/img/ui-overview.png)
+![Hypotheses: t-statistics against the hurdle, gates and status](docs/img/ui-trials.png)
+![Signals and markets: today's signal, FRED market snapshot and theme pressure](docs/img/ui-signals.png)
+![Research runs: run list and the audited decision trace](docs/img/ui-run.png)
+![Knowledge graph of issuers, themes, events and series](docs/img/ui-kg.png)
+
 ## What the system does
 
 | Capability | What it does |
