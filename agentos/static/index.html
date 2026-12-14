@@ -249,7 +249,8 @@
       <div class="panel"><header><h2>Issuer lookup</h2><small>Ticker, CUSIP or name. Bonds held per fund, SEC 8-K filings, tagged news, single-name CDS trading.</small></header>
         <div class="body"><form id="isform" style="display:flex;gap:10px;align-items:end;margin-bottom:12px">
           <label class="field" style="margin:0">Issuer<input id="isq" placeholder="e.g. F, ORCL, 345370, Carnival" autocomplete="off"></label>
-          <button class="btn solid">Look up</button></form><div id="isout"></div></div></div>
+          <button class="btn solid">Look up</button>
+          <button class="btn" type="button" id="isclear" hidden>Clear</button></form><div id="isout"></div></div></div>
       <div class="cols">
         <div class="panel"><header><h2>Largest issuers held</h2><small id="issmeta"></small>
           <div class="actions" role="group" aria-label="Rating class" id="issbtn"></div></header><div class="scroll"><table id="isstab"></table></div></div>
@@ -637,6 +638,7 @@ async function lookup() {
   const q = $("#isq").value.trim();
   if (!q) return;
   const r = await get(`/api/credit/issuer?query=${encodeURIComponent(q)}`);
+  $("#isclear").hidden = false;
   if (r.note) { $("#isout").innerHTML = `<p class="muted">${esc(r.note)}</p>`; return; }
   const i = r.issuer, link = d => `<a href="${esc(d.url)}" target="_blank" rel="noopener">${esc(d.title)}</a>`;
   $("#isout").innerHTML = `<h3 style="margin:0 0 4px">${esc(i.name)} <span class="muted">${esc(i.cls)}${i.ticker ? `, ${esc(i.ticker)}` : ""}</span></h3>
@@ -648,6 +650,9 @@ async function lookup() {
       <h3 class="gap">News</h3><ul class="small" style="padding-left:18px">${r.news.map(d => `<li>${esc(d.date.slice(0, 10))}: ${link(d)}</li>`).join("") || "<li class='muted'>No tagged headlines</li>"}</ul></div></div>`;
 }
 $("#isform").onsubmit = e => { e.preventDefault(); lookup(); };
+const clearLookup = () => { $("#isq").value = ""; $("#isout").innerHTML = ""; $("#isclear").hidden = true; $("#isq").focus(); };
+$("#isclear").onclick = clearLookup;
+$("#isq").onkeydown = e => { if (e.key === "Escape") clearLookup(); };
 
 overview();
 </script>
