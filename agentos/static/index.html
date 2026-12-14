@@ -197,11 +197,12 @@
     <button role="tab" data-t="overview" aria-selected="true">Overview</button>
     <button role="tab" data-t="trials" aria-selected="false">Hypotheses <span class="badge" id="navbadge" aria-label="awaiting review"></span></button>
     <button role="tab" data-t="signals" aria-selected="false">Signals and markets</button>
+    <button role="tab" data-t="credit" aria-selected="false">Credit: issuers and funds</button>
     <p>Research</p>
     <button role="tab" data-t="run" aria-selected="false">Research runs</button>
     <button role="tab" data-t="kg" aria-selected="false">Knowledge graph</button>
   </nav>
-  <footer>Public data only: FRED, SEC EDGAR, news headlines. Research output, not investment advice. No agent can place trades.</footer>
+  <footer>Public data only: FRED, SEC EDGAR and N-PORT, DTCC swap data, FINRA TRACE aggregates, ETF issuer holdings, Federal Register, news headlines. Research output, not investment advice. No agent can place trades.</footer>
 </aside>
 
 <div class="page">
@@ -239,9 +240,24 @@
       <div class="panel"><header><h2>Hypothesis signals today</h2><small>Approved and awaiting review</small></header>
         <div class="scroll"><table id="sigtab"></table></div></div>
       <div class="cols">
-        <div class="panel"><header><h2>Market snapshot</h2><small>FRED, daily</small></header><div class="scroll"><table id="mkttab"></table></div></div>
+        <div class="panel"><header><h2>Market snapshot</h2><small>FRED, DTCC, derived; daily</small></header><div class="scroll"><table id="mkttab"></table></div></div>
         <div class="panel"><header><h2>Theme pressure, last 14 days</h2><small>Typed news events, live only</small></header><div class="scroll"><table id="themetab"></table></div></div>
       </div>
+    </section>
+
+    <section id="credit" hidden>
+      <div class="panel"><header><h2>Issuer lookup</h2><small>Ticker, CUSIP or name. Bonds held per fund, SEC 8-K filings, tagged news, single-name CDS trading.</small></header>
+        <div class="body"><form id="isform" style="display:flex;gap:10px;align-items:end;margin-bottom:12px">
+          <label class="field" style="margin:0">Issuer<input id="isq" placeholder="e.g. F, ORCL, 345370, Carnival" autocomplete="off"></label>
+          <button class="btn solid">Look up</button></form><div id="isout"></div></div></div>
+      <div class="cols">
+        <div class="panel"><header><h2>Largest issuers held</h2><small id="issmeta"></small>
+          <div class="actions" role="group" aria-label="Rating class" id="issbtn"></div></header><div class="scroll"><table id="isstab"></table></div></div>
+        <div class="panel"><header><h2>Positioning vs benchmark</h2><small>Active fund's issuer weights minus USIG (IG) or USHY (HY), SEC N-PORT</small>
+          <select id="posfund" aria-label="Fund"></select></header><div class="scroll"><table id="postab"></table></div></div>
+      </div>
+      <div class="panel"><header><h2>Fund cash and flows</h2><small>SEC N-PORT, latest quarter-end; filed about 60 days after</small></header>
+        <div class="scroll"><table id="flowtab"></table></div></div>
     </section>
 
     <section id="run" hidden>
@@ -315,7 +331,16 @@ const status = s => `<span class="status s-${esc(s)}">${esc(STATUS[s] || s)}</sp
 const SER = {DGS2: "2Y Treasury yield", DGS10: "10Y Treasury yield", DGS30: "30Y Treasury yield", T10Y2Y: "2s10s curve",
   T10Y3M: "3m10y curve", DFF: "Fed funds rate", T10YIE: "10Y breakeven inflation", VIXCLS: "VIX",
   BAA10Y: "Baa spread to 10Y", AAA10Y: "Aaa spread to 10Y", BAMLC0A0CM: "IG OAS (ICE BofA)", BAMLH0A0HYM2: "HY OAS (ICE BofA)",
-  EDGAR_8K_ALL: "8-K filings, all items", EDGAR_DEBT_ISSUE: "8-K debt issuance", EDGAR_MGMT_CHANGE: "8-K management changes", EDGAR_DISTRESS: "8-K distress items"};
+  EDGAR_8K_ALL: "8-K filings, all items", EDGAR_DEBT_ISSUE: "8-K debt issuance", EDGAR_MGMT_CHANGE: "8-K management changes", EDGAR_DISTRESS: "8-K distress items",
+  EDGAR_EARNINGS: "8-K earnings releases", BAMLC0A3CA: "Single-A OAS (ICE BofA)", BAMLC0A4CBBB: "BBB OAS (ICE BofA)",
+  SP500: "S&P 500", NFCI: "Financial conditions (Chicago Fed)", ICSA: "Initial jobless claims", DCOILWTICO: "WTI crude",
+  FINRA_SNT_IG_NETCUSTBUY: "TRACE IG customer net buying ($mm/day)", FINRA_SNT_HY_NETCUSTBUY: "TRACE HY customer net buying ($mm/day)",
+  FINRA_BRD_IG_ADVMINUSDEC: "TRACE IG advances minus declines", FINRA_BRD_IG_TOTALVOLUME: "TRACE IG volume ($mm/day)",
+  FINRA_B144_IG_TOTALVOLUME: "TRACE IG 144A volume ($mm/day)",
+  CDX_IG_5Y: "CDX IG 5Y spread (bp)", CDX_HY_PX: "CDX HY 5Y price", CDX_IG_VOL: "CDX IG volume ($mm/day)",
+  CDX_HY_VOL: "CDX HY volume ($mm/day)", SNCDS_VOL: "Single-name CDS volume ($mm/day)",
+  CDX_CASH_BASIS: "CDX IG minus cash IG OAS (bp)", CORR_SPX_IG_60: "S&P 500 vs IG OAS, 60d correlation",
+  REG_FINREG: "Financial-regulation rules (count)"};
 const ser = id => SER[id] || id;
 const TRANSFORM = {level_z: "z-scored level", change: "change", change_z: "z-scored change"};
 const GATES = {is_significant_after_deflation: "In-sample t clears the trial-adjusted hurdle", oos_sample_size: "Enough holdout observations",
@@ -348,12 +373,12 @@ const gateList = o => `<ul class="gates">${Object.entries(o.gates || {}).map(([k
 let TRIALS = [], filter = "all";
 const toast = m => { const t = $("#toast"); t.textContent = m; t.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("show"), 4000); };
 
-const PAGES = {overview: "Overview", trials: "Hypotheses", signals: "Signals and markets", run: "Research runs", kg: "Knowledge graph"};
+const PAGES = {overview: "Overview", trials: "Hypotheses", signals: "Signals and markets", credit: "Credit: issuers and funds", run: "Research runs", kg: "Knowledge graph"};
 function show(t) {
   document.querySelectorAll(".rail button").forEach(x => x.setAttribute("aria-selected", x.dataset.t === t));
   document.querySelectorAll("main section").forEach(s => s.hidden = s.id !== t);
   $("#pagetitle").textContent = PAGES[t];
-  ({overview, run: runs, trials, kg, signals})[t]();
+  ({overview, run: runs, trials, kg, signals, credit})[t]();
 }
 document.querySelectorAll(".rail button").forEach(b => b.onclick = () => show(b.dataset.t));
 
@@ -562,19 +587,67 @@ const zbar = z => {
 async function signals() {
   context();
   const s = await get("/api/signals");
-  $("#sigtab").innerHTML = `<thead><tr><th>#</th><th>Hypothesis</th><th>Status</th><th class="num">Signal today (z vs history)</th><th>What it implies</th><th class="num">Holdout IC</th><th class="num">Holdout spread (bp)</th></tr></thead><tbody>` +
+  $("#sigtab").innerHTML = `<thead><tr><th>#</th><th>Hypothesis</th><th>Status</th><th class="num">Signal today (z vs history)</th><th>What it implies</th><th>Trade idea</th><th class="num">Holdout IC</th><th class="num">Holdout spread (bp)</th></tr></thead><tbody>` +
     (s.signals.length ? s.signals.map(x => `<tr><td class="id">${x.trial_id}</td><td class="spec">${specLine(x.spec)}</td><td>${status(x.status)}</td>
       <td class="num">${plus(x.signal_z_hist, 2)}${zbar(x.signal_z_hist)}</td><td>${esc(String(x.implied || "").replace(/^(\w+)/, m => ser(m)).replace(/(\d+)bd/, "$1 business days"))}</td>
-      <td class="num">${n(x.oos_ic, 3)}</td><td class="num">${signed(x.oos_spread_bp, 1)}</td></tr>`).join("")
-      : `<tr><td colspan="7" class="empty">No approved or pending hypotheses yet. Signals appear here once a hypothesis passes the evaluator.</td></tr>`) + "</tbody>";
+      <td>${esc(x.trade_idea || "")}</td><td class="num">${n(x.oos_ic, 3)}</td><td class="num">${signed(x.oos_spread_bp, 1)}</td></tr>`).join("")
+      : `<tr><td colspan="8" class="empty">No approved or pending hypotheses yet. Signals appear here once a hypothesis passes the evaluator.</td></tr>`) + "</tbody>";
   $("#mkttab").innerHTML = `<thead><tr><th>Series</th><th class="num">Last</th><th class="num">20-day change</th><th class="num">z vs 1 year</th></tr></thead><tbody>` +
     Object.entries(s.market).map(([k, v]) => `<tr><td>${esc(ser(k))} <span class="muted">${esc(k)}</span></td><td class="num">${n(v.last)}</td>
-      <td class="num">${v.chg_20d_pts != null ? `${plus(v.chg_20d_pts, 2)} pts` : `${plus(v.chg_20d_bp)} bp`}</td><td class="num">${plus(v.z_1y, 2)}${zbar(v.z_1y)}</td></tr>`).join("") + "</tbody>";
+      <td class="num">${v.chg_20d_pts != null ? `${plus(v.chg_20d_pts, 2)} pts` : v.chg_20d != null ? plus(v.chg_20d, 2) : `${plus(v.chg_20d_bp)} bp`}</td><td class="num">${plus(v.z_1y, 2)}${zbar(v.z_1y)}</td></tr>`).join("") + "</tbody>";
   const th = Object.entries(s.theme_pressure_14d).sort((a, b) => (b[1].negative - b[1].positive) - (a[1].negative - a[1].positive));
   $("#themetab").innerHTML = `<thead><tr><th>Theme</th><th class="num">Credit-positive</th><th class="num">Credit-negative</th><th class="num">Neutral</th></tr></thead><tbody>` +
     (th.length ? th.map(([k, v]) => `<tr><td>${esc(k.replace("theme:", "").replace(/_/g, " "))}</td><td class="num pos">${v.positive}</td><td class="num neg">${v.negative}</td><td class="num muted">${v.neutral}</td></tr>`).join("")
       : `<tr><td colspan="4" class="empty">No typed news events in the last 14 days.</td></tr>`) + "</tbody>";
 }
+
+const tbl = (rows, cols, empty = "Nothing yet.") => `<thead><tr>${cols.map(([k, l, c]) => `<th class="${c || ""}">${esc(l)}</th>`).join("")}</tr></thead><tbody>` +
+  (rows && rows.length ? rows.map(r => `<tr>${cols.map(([k, l, c]) => `<td class="${c || ""}">${r[k] == null ? "–" : esc(typeof r[k] === "number" && !Number.isInteger(r[k]) ? n(r[k], Math.abs(r[k]) < 10 ? 3 : 1) : r[k])}</td>`).join("")}</tr>`).join("")
+    : `<tr><td colspan="${cols.length}" class="empty">${esc(empty)}</td></tr>`) + "</tbody>";
+const ACTIVE = {HY: ["VWEHX", "PHIYX", "PRHYX", "AHITX", "OHYFX", "FAGIX", "SPHIX", "LHYAX", "MWHYX"], IG: ["PIGIX", "VFIDX"]};
+let issCls = "HY";
+async function credit() {
+  context();
+  $("#issbtn").innerHTML = ["HY", "IG"].map(c => `<button class="btn${issCls === c ? " solid" : ""}" aria-pressed="${issCls === c}" data-c="${c}">${c}</button>`).join("");
+  $("#issbtn").querySelectorAll("button").forEach(b => b.onclick = () => { issCls = b.dataset.c; credit(); });
+  const iss = await get(`/api/credit/issuers?query=${issCls}`);
+  const cov = (iss.coverage || []).find(c => c.cls === issCls);
+  $("#issmeta").textContent = cov ? `${cov.n} ${issCls} issuers, ${cov.linked} linked to an SEC filer` : "";
+  $("#isstab").innerHTML = tbl(iss.issuers, [["name", "Issuer"], ["ticker", "Ticker"], ["sic_desc", "Industry (SEC)"], ["held_usd_mm", "Held, $mm", "num"],
+    [issCls === "HY" ? "hy_index_pct" : "ig_index_pct", "Index weight %", "num"], ["n_bonds", "Bonds", "num"]], "Run an ingest to build the issuer table.");
+  $("#isstab").querySelectorAll("tbody tr").forEach((tr, i) => { tr.style.cursor = "pointer"; tr.onclick = () => { $("#isq").value = iss.issuers[i].ticker || iss.issuers[i].cusip6; lookup(); }; });
+  if (!$("#posfund").options.length) {
+    $("#posfund").innerHTML = Object.entries(ACTIVE).map(([c, fs]) => `<optgroup label="${c}">${fs.map(f => `<option>${f}</option>`).join("")}</optgroup>`).join("");
+    $("#posfund").onchange = positioning;
+  }
+  positioning();
+  const fl = await get("/api/credit/flows");
+  $("#flowtab").innerHTML = tbl(fl.map(f => ({...f, net3: (f.net_flows_bn_by_month || []).map(x => plus(x, 2)).join(" / ")})),
+    [["fund", "Fund"], ["class", "Class"], ["role", "Role"], ["period", "As of"], ["net_assets_bn", "Assets, $bn", "num"], ["cash_pct", "Cash %", "num"],
+     ["cash_pct_chg_qoq", "Cash change, pts", "num"], ["net3", "Net flows by month, $bn"], ["months_of_redemptions_covered_by_cash", "Months of redemptions covered", "num"]]);
+}
+async function positioning() {
+  const p = await get(`/api/credit/positioning?fund=${$("#posfund").value}`);
+  if (p.note) { $("#postab").innerHTML = tbl([], [["x", ""]], p.note); return; }
+  const rows = [...p.largest_overweights.map(r => ({...r, side: "Overweight"})), ...p.largest_underweights.map(r => ({...r, side: "Underweight"})),
+    ...p.biggest_adds_vs_benchmark.map(r => ({...r, side: "Added vs benchmark"})), ...p.biggest_cuts_vs_benchmark.map(r => ({...r, side: "Cut vs benchmark"}))];
+  $("#postab").innerHTML = tbl(rows, [["side", ""], ["issuer", "Issuer"], ["active_weight_pct", "Active weight %", "num"], ["change_pct", "Quarter change, pts", "num"]]);
+}
+async function lookup() {
+  const q = $("#isq").value.trim();
+  if (!q) return;
+  const r = await get(`/api/credit/issuer?query=${encodeURIComponent(q)}`);
+  if (r.note) { $("#isout").innerHTML = `<p class="muted">${esc(r.note)}</p>`; return; }
+  const i = r.issuer, link = d => `<a href="${esc(d.url)}" target="_blank" rel="noopener">${esc(d.title)}</a>`;
+  $("#isout").innerHTML = `<h3 style="margin:0 0 4px">${esc(i.name)} <span class="muted">${esc(i.cls)}${i.ticker ? `, ${esc(i.ticker)}` : ""}</span></h3>
+    <p class="muted small" style="margin:0 0 12px">${esc(i.sec_name || "No SEC-listed parent found")}${i.cik ? `, CIK ${i.cik}` : ""}${i.sic_desc ? `, ${esc(i.sic_desc)}` : ""}.
+      Issuer codes ${esc(r.issuer_codes.join(", "))}. Index weight: IG ${n(i.ig_index_pct, 3)}%, HY ${n(i.hy_index_pct, 3)}%.</p>
+    <div class="cols"><div><h3>Held by</h3><table>${tbl(r.held_by, [["fund", "Fund"], ["bonds", "Bonds", "num"], ["usd_mm", "$mm", "num"], ["weight_pct", "Weight %", "num"], ["asof", "As of"], ["source", "Source"]])}</table>
+      <h3 class="gap">Single-name CDS trading (DTCC)</h3>${Array.isArray(r.cds_single_name_trading) ? `<table>${tbl(r.cds_single_name_trading, [["date", "Date"], ["entity", "Name"], ["newt_mm", "New, $mm", "num"], ["trades", "Trades", "num"]])}</table>` : `<p class="muted small">${esc(r.cds_single_name_trading)}</p>`}</div>
+    <div><h3>SEC 8-K filings, last year</h3><ul class="small" style="padding-left:18px">${r.filings_8k.map(d => `<li>${esc(d.date)}: ${link(d)}</li>`).join("") || "<li class='muted'>None linked</li>"}</ul>
+      <h3 class="gap">News</h3><ul class="small" style="padding-left:18px">${r.news.map(d => `<li>${esc(d.date.slice(0, 10))}: ${link(d)}</li>`).join("") || "<li class='muted'>No tagged headlines</li>"}</ul></div></div>`;
+}
+$("#isform").onsubmit = e => { e.preventDefault(); lookup(); };
 
 overview();
 </script>

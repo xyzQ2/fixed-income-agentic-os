@@ -1,5 +1,11 @@
 """CLI: python -m agentos ingest|cycle|reevaluate|serve|agency  [--offline] [--submissions N] [--docs N]"""
 import argparse, json, os
+from pathlib import Path
+
+for line in (Path(__file__).parent.parent / ".env").read_text().splitlines() if (Path(__file__).parent.parent / ".env").exists() else []:
+    if "=" in line and not line.lstrip().startswith("#"):  # local secrets file; real environment variables win
+        k, v = line.split("=", 1)
+        os.environ.setdefault(k.strip(), v.strip())
 
 from .agents import agency_report, reevaluate, run_cycle
 from .data import ingest_all
@@ -13,7 +19,7 @@ p.add_argument("--offline", action="store_true", help="use data snapshots only")
 p.add_argument("--submissions", type=int, default=3)
 p.add_argument("--docs", type=int, default=60)
 p.add_argument("--run")
-p.add_argument("--port", type=int, default=8000)
+p.add_argument("--port", type=int, default=8765)
 a = p.parse_args()
 db = os.environ.get("AGENTOS_DB", os.path.join(os.path.dirname(__file__), "..", "data", "agentos.db"))
 

@@ -146,6 +146,15 @@ def signals():
     return {"signals": live_signals(store, f), "market": market_snapshot(f), "theme_pressure_14d": theme_pressure(store, 14)}
 
 
+@app.get("/api/credit/{section}")
+def credit(section: str, fund: str | None = None, query: str | None = None):
+    from .credit import credit_intel
+    try:
+        return credit_intel(store, section, fund, query)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
 @app.get("/api/series/{sid}")
 def series(sid: str, start: str = "2015-01-01"):
     return store.q("SELECT date, value FROM series WHERE sid=? AND date>=? ORDER BY date", (sid, start))

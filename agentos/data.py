@@ -17,13 +17,17 @@ SEC_UA = os.environ.get("SEC_USER_AGENT", "fi-agentos-prototype research-contact
 
 # Bond time series (FRED public CSV, no key). Desc doubles as the researcher's feature catalogue.
 FRED = {
-    "DGS2": "2Y UST yield %", "DGS10": "10Y UST yield %", "DGS30": "30Y UST yield %",
+    "DGS1": "1Y UST yield %", "DGS5": "5Y UST yield %", "DGS2": "2Y UST yield %", "DGS10": "10Y UST yield %", "DGS30": "30Y UST yield %",
     "T10Y2Y": "10Y-2Y curve slope %", "T10Y3M": "10Y-3M curve slope %", "DFF": "Fed funds effective %",
     "T10YIE": "10Y breakeven inflation %", "VIXCLS": "VIX equity vol index",
     "BAA10Y": "Moody's Baa corp yield minus 10Y UST % (long-history IG credit spread)",
     "AAA10Y": "Moody's Aaa corp yield minus 10Y UST %",
     "BAMLC0A0CM": "ICE BofA US IG corp OAS % (FRED keeps ~3y only)",
     "BAMLH0A0HYM2": "ICE BofA US HY OAS % (FRED keeps ~3y only)",
+    "BAMLC0A3CA": "ICE BofA single-A corp OAS % (FRED keeps ~3y only)",
+    "BAMLC0A4CBBB": "ICE BofA BBB corp OAS % (FRED keeps ~3y only)",
+    "SP500": "S&P 500 index level (equity market)", "NFCI": "Chicago Fed financial conditions index (weekly)",
+    "ICSA": "initial jobless claims (weekly)", "DCOILWTICO": "WTI crude oil USD/bbl",
 }
 
 # Issuer universe: (cik, name, sector, analyst-prior theme exposures)
@@ -50,10 +54,11 @@ ITEM_EVENTS = {"1.01": "material_agreement", "1.03": "default_or_distress", "2.0
                "2.02": "earnings_release", "2.03": "debt_issuance", "2.04": "default_or_distress",
                "2.05": "restructuring", "2.06": "impairment", "3.01": "default_or_distress",
                "5.02": "exec_departure"}
-EDGAR_SERIES = {"EDGAR_8K_ALL": None, "EDGAR_DEBT_ISSUE": {"2.03"}, "EDGAR_MGMT_CHANGE": {"5.02"},
+EDGAR_SERIES = {"EDGAR_8K_ALL": None, "EDGAR_DEBT_ISSUE": {"2.03"}, "EDGAR_EARNINGS": {"2.02"}, "EDGAR_MGMT_CHANGE": {"5.02"},
                 "EDGAR_DISTRESS": {"1.03", "2.04", "2.05", "2.06", "3.01"}}
 EDGAR_DESC = {"EDGAR_8K_ALL": "count of 8-K filings across issuer universe (daily)",
               "EDGAR_DEBT_ISSUE": "count of 8-K item 2.03 (new direct financial obligation = debt issuance)",
+              "EDGAR_EARNINGS": "count of 8-K item 2.02 (earnings releases: earnings-season intensity)",
               "EDGAR_MGMT_CHANGE": "count of 8-K item 5.02 (officer/director departures)",
               "EDGAR_DISTRESS": "count of 8-K items 1.03/2.04/2.05/2.06/3.01 (distress, impairment, restructuring)"}
 
@@ -66,7 +71,9 @@ THEMES = {  # theme -> series that proxy it (static links in the KG)
 }
 NEWS_QUERIES = ["corporate bond issuance", "credit spreads", "Federal Reserve rates", "Treasury yields",
                 "credit rating downgrade", "high yield default", "AI data center debt financing",
-                "commercial real estate refinancing", "tariffs corporate earnings"] + \
+                "commercial real estate refinancing", "tariffs corporate earnings",
+                "bank capital rules regulators", "SEC rule bond market", "investment grade bond fund flows",
+                "credit default swaps protection"] + \
                [f"{n} bonds" for _, n, _, _ in ISSUERS[:10]]
 
 
@@ -183,5 +190,7 @@ def ingest_all(store, offline=False):
     out = {"fred_series": ingest_fred(store, offline)}
     out["edgar_8k"], out["edgar_panel_start"], out["edgar_panel_issuers"] = ingest_edgar(store, offline)
     out["news"] = ingest_news(store, offline)
+    from .credit import ingest_credit  # imports this module
+    out["credit"] = ingest_credit(store, offline)
     out["stale_snapshots"] = list(STALE)  # live download failed; saved copy used
     return out

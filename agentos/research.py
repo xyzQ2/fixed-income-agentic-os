@@ -11,20 +11,30 @@ import numpy as np
 import pandas as pd
 from scipy.stats import spearmanr
 
+from .credit import COUNT_SERIES, CREDIT_DESC, FINRA_FEATURES
 from .data import EDGAR_DESC, FRED
+from .etf import ETF_DESC
 
-FEATURES = {**FRED, **EDGAR_DESC}
+FINRA_DESC = json.loads(FINRA_FEATURES.read_text()) if FINRA_FEATURES.exists() else {}  # set at FINRA ingest
+FEATURES = {**FRED, **EDGAR_DESC, **CREDIT_DESC, **ETF_DESC, **FINRA_DESC}
+COUNTS = set(EDGAR_DESC) | COUNT_SERIES  # event counts, lagged at ingest
 FRED_IDS = list(FRED)
-TARGETS = ["DGS2", "DGS10", "DGS30", "T10Y2Y", "BAA10Y", "AAA10Y", "BAMLC0A0CM", "BAMLH0A0HYM2"]
+TARGETS = ["DGS2", "DGS10", "DGS30", "T10Y2Y", "BAA10Y", "AAA10Y", "BAMLC0A0CM", "BAMLC0A3CA", "BAMLC0A4CBBB",
+           "BAMLH0A0HYM2", "CDX_IG_5Y"]
 TRANSFORMS = {"level_z": "rolling z-score of level over window",
               "change": "change over window (bp for rates/spreads, count-sum for EDGAR series)",
               "change_z": "z-score of window-change vs its own 1y history"}
 WINDOWS = [5, 20, 60, 120, 250]
 HORIZONS = [5, 10, 20, 60]
 OPS = [">", "<"]
-FAMILY = {"DGS2": "rates", "DGS10": "rates", "DGS30": "rates", "DFF": "policy", "T10Y2Y": "curve",
+FAMILY = {"DGS1": "rates", "DGS5": "rates", "ETF_IG_FLOW_SPDR": "etf_flow", "ETF_HY_FLOW_SPDR": "etf_flow", "DGS2": "rates", "DGS10": "rates", "DGS30": "rates", "DFF": "policy", "T10Y2Y": "curve",
           "T10Y3M": "curve", "T10YIE": "inflation", "VIXCLS": "vol", "BAA10Y": "credit", "AAA10Y": "credit",
-          "BAMLC0A0CM": "credit", "BAMLH0A0HYM2": "credit", **{k: "filings" for k in EDGAR_DESC}}
+          "BAMLC0A0CM": "credit", "BAMLH0A0HYM2": "credit", "BAMLC0A3CA": "credit", "BAMLC0A4CBBB": "credit",
+          "SP500": "equity", "CORR_SPX_IG_60": "equity", "NFCI": "macro", "ICSA": "macro", "DCOILWTICO": "commodity",
+          "CDX_IG_5Y": "cds", "CDX_HY_PX": "cds", "CDX_CASH_BASIS": "cds", "CDX_IG_VOL": "cds_flow",
+          "CDX_HY_VOL": "cds_flow", "SNCDS_VOL": "cds_flow", "REG_FINREG": "regulatory",
+          **{k: "filings" for k in EDGAR_DESC}, **{k: "trace" for k in FINRA_DESC}}
+WF_FOLDS = 5  # anchored walk-forward folds inside the in-sample segment
 OOS_FRACTION = 0.3
 ALPHA = 0.05
 
@@ -93,23 +103,24 @@ class Frame:
         w = df.pivot(index="date", columns="sid", values="value")
         w.index = pd.to_datetime(w.index)
         w = w.reindex(pd.bdate_range(w.index.min(), w.index.max()))
+        w = w.reindex(columns=sorted(set(w.columns) | set(FEATURES) | set(TARGETS)))  # not-yet-ingested -> empty
         self.w = w.ffill(limit=5)  # holidays only; never fill long gaps
 
     def transform(self, sid, kind, window):
         # FRED publishes a day's close the next morning, so a feature dated t may use data through t-1 only.
-        # EDGAR counts are already lagged one business day at ingest.
-        x = self.w[sid] if sid.startswith("EDGAR") else self.w[sid].shift(1)
+        # Event counts are already lagged one business day at ingest.
+        x = self.w[sid] if sid in COUNTS else self.w[sid].shift(1)
         z = lambda v, n: (v - v.rolling(n).mean()) / v.rolling(n).std()
-        if sid.startswith("EDGAR"):  # event counts: base quantity is the rolling count over window
+        if sid in COUNTS:  # event counts: base quantity is the rolling count over window
             c = x.rolling(window).sum()
             return {"change": c, "level_z": z(c, 250), "change_z": z(c - c.shift(window), 250)}[kind]
         if kind == "level_z":
             return z(x, window)
-        d = (x - x.shift(window)) * (100.0 if "%" in FRED[sid] else 1.0)  # % -> bp
+        d = (x - x.shift(window)) * (100.0 if "%" in FEATURES[sid] else 1.0)  # % -> bp
         return d if kind == "change" else z(d, 250)
 
     def target(self, sid, h):
-        x = self.w[sid] * 100.0  # bp
+        x = self.w[sid] * (100.0 if "%" in FEATURES[sid] else 1.0)  # bp
         return x.shift(-h) - x  # forward change; only used as label, never as a feature
 
     def signal(self, spec):
@@ -127,18 +138,20 @@ class Frame:
         return idx[0], idx[int(len(idx) * (1 - OOS_FRACTION))]
 
 
-def _stats(sig, y, h):
+def _stats(sig, y, h, min_n=20):
     d = pd.concat([sig, y], axis=1).dropna()
     d = d.iloc[::h]  # non-overlapping samples: no overlap-inflated t-stats
     n = len(d)
-    if n < 20 or d.iloc[:, 0].std() == 0:
+    if n < min_n or d.iloc[:, 0].std() == 0:
         return {"n": n, "ic": None, "t": None, "hit": None, "spread_bp": None}
     ic = float(spearmanr(d.iloc[:, 0], d.iloc[:, 1])[0])
     t = ic * np.sqrt((n - 2) / max(1e-9, 1 - ic * ic))
     hit = float((np.sign(d.iloc[:, 0]) == np.sign(d.iloc[:, 1])).mean())
     top, bot = d[d.iloc[:, 0] > d.iloc[:, 0].median()], d[d.iloc[:, 0] <= d.iloc[:, 0].median()]
+    pnl = np.sign(d.iloc[:, 0]) * d.iloc[:, 1]  # trade: position = sign of signal, P&L in bp of target move
     return {"n": n, "ic": round(ic, 4), "t": round(float(t), 2), "hit": round(hit, 3),
             "spread_bp": round(float(top.iloc[:, 1].mean() - bot.iloc[:, 1].mean()), 2),
+            "sharpe_ann": round(float(pnl.mean() / (pnl.std() or 1) * np.sqrt(252 / h)), 2),
             "start": str(d.index[0].date()), "end": str(d.index[-1].date())}
 
 
@@ -149,8 +162,33 @@ def backtest(frame, spec, sample):
     start, cut = frame.split(spec)
     if sample == "is":
         emb = cut - pd.tseries.offsets.BDay(h)  # embargo: IS labels must not peek past the cut
-        return _stats(sig[start:emb], y[start:emb], h)
+        return {**_stats(sig[start:emb], y[start:emb], h), "walk_forward": walk_forward(frame, spec, start, emb)}
     return _stats(sig[cut:], y[cut:], h)
+
+
+def walk_forward(frame, spec, start, end):
+    """Anchored walk-forward optimisation inside the in-sample segment only (the holdout is never touched).
+    Each fold picks the feature window with the best IC on all data before it (embargoed by the horizon),
+    then trades the next block with it. Reports the pooled out-of-fold result of that whole procedure."""
+    h, emb = spec["horizon"], pd.tseries.offsets.BDay(spec["horizon"])
+    y = frame.target(spec["target"], h)[start:end]
+    sigs = {w: frame.signal({**spec, "window": w})[start:end] for w in WINDOWS}
+    idx = y.dropna().index
+    if len(idx) < (WF_FOLDS + 1) * 8 * h:  # at least 8 non-overlapping samples per fold
+        return {"folds": 0, "note": "too little in-sample history for walk-forward at this horizon"}
+    blocks = np.array_split(np.arange(len(idx)), WF_FOLDS + 1)
+    folds, pooled = [], []
+    for b in blocks[1:]:
+        t0, t1 = idx[b[0]], idx[b[-1]]
+        ic = lambda w: _stats(sigs[w][:t0 - emb], y[:t0 - emb], h)["ic"]
+        best = max(WINDOWS, key=lambda w: ic(w) if ic(w) is not None else -9)
+        st = _stats(sigs[best][t0:t1], y[t0:t1], h, min_n=8)
+        folds.append({"test_start": str(t0.date()), "window": best, "ic": st["ic"], "n": st["n"]})
+        pooled.append(pd.concat([sigs[best][t0:t1], y[t0:t1]], axis=1))
+    p = _stats(*(lambda d: (d.iloc[:, 0], d.iloc[:, 1]))(pd.concat(pooled)), h)
+    ics = [f["ic"] for f in folds if f["ic"] is not None]
+    return {"folds": len(folds), "pooled_ic": p["ic"], "pooled_t": p["t"], "pooled_sharpe_ann": p.get("sharpe_ann"),
+            "pct_folds_positive": round(sum(i > 0 for i in ics) / len(ics), 2) if ics else None, "by_fold": folds}
 
 
 def hurdle(n_trials):
@@ -196,6 +234,9 @@ def evaluate(frame, spec, n_trials, approved_specs):
     hur = hurdle(n_trials)
     gates = {
         "is_significant_after_deflation": is_["t"] is not None and is_["t"] >= hur,
+        # walk-forward: re-optimised out-of-fold IS performance must hold up; fails closed when history is too short
+        "walk_forward_holds": is_["walk_forward"].get("folds", 0) > 0
+            and (is_["walk_forward"]["pooled_t"] or 0) > 0 and (is_["walk_forward"]["pct_folds_positive"] or 0) >= 0.6,
         "oos_sample_size": oos["n"] >= 20,
         "oos_same_sign": oos["ic"] is not None and oos["ic"] > 0,
         "oos_t_above_1.5": oos["t"] is not None and oos["t"] >= 1.5,

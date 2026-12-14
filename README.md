@@ -17,6 +17,7 @@ A working prototype of an agentic research system for the fixed-income desk of a
 ![Signals and markets: today's signal, FRED market snapshot and theme pressure](docs/img/ui-signals.png)
 ![Research runs: run list and the audited decision trace](docs/img/ui-run.png)
 ![Knowledge graph of issuers, themes, events and series](docs/img/ui-kg.png)
+![Credit: issuer lookup, largest issuers, positioning vs benchmark, fund cash and flows](docs/img/ui-credit.png)
 
 ## What the system does
 
@@ -30,7 +31,7 @@ A working prototype of an agentic research system for the fixed-income desk of a
 
 1. **Knowledge agent** reads new filings and headlines, classifies them into typed credit events and links them to issuers and themes.
 2. **Researcher agent** reviews the trial history and the graph, asks a Thompson-sampling allocator which hypothesis families look promising, and runs in-sample backtests. It submits only hypotheses that clear the significance hurdle. The hurdle rises with every specification tested anywhere in the registry.
-3. **Evaluator agent** runs each submission once on the holdout period and applies five gates: trial-adjusted significance, holdout sample size, same sign, holdout t above 1.5, and no duplication of existing signals. It records a binding verdict and critique. A second pass, which never sees holdout results, writes the only feedback the researcher receives.
+3. **Evaluator agent** runs each submission once on the holdout period and applies six gates: trial-adjusted significance, an anchored walk-forward check inside the in-sample period, holdout sample size, same sign, holdout t above 1.5, and no duplication of existing signals. It records a binding verdict and critique. A second pass, which never sees holdout results, writes the only feedback the researcher receives.
 4. **Briefing agent** writes a desk brief covering market state, live signals, theme pressure from news and caveats.
 5. **Human reviewer** approves or rejects each hypothesis that passed, with their name and a note recorded in the audit trail.
 
@@ -60,7 +61,7 @@ pip install -r requirements.txt
 
 python3 -m agentos ingest            # download public data (FRED, SEC EDGAR, news RSS) into data/
 python3 -m pytest -q                 # tests: use the downloaded data and a scripted model, no API calls
-python3 -m agentos serve --port 8000 # web UI at http://127.0.0.1:8000
+python3 -m agentos serve --port 8765 # web UI at http://127.0.0.1:8765
 ```
 
 To run a live research cycle, set credentials for your model provider, then start a cycle from the UI's **Research runs** page or from the command line:
@@ -104,6 +105,8 @@ All configuration is by environment variable. The repository contains no credent
 | `AGENTOS_SNAPSHOTS` | `data/snapshots` | Folder for downloaded data |
 | `AGENTOS_ALLOWED_HOSTS` | `127.0.0.1,localhost` | Host names the web server answers to. Add a name only for a trusted network. |
 | `SEC_USER_AGENT` | generic | SEC fair-access contact string. Set it to your organisation's contact before ingesting. |
+| `OPENFIGI_API_KEY` | none | Optional free OpenFIGI key: maps issuers 10 times faster. Without it, the first issuer mapping takes about 15 minutes; later runs map only new issuers. |
+| `FINRA_CLIENT_ID`, `FINRA_CLIENT_SECRET` | none | FINRA API credentials for TRACE market aggregates. Put them in a local `.env` (git-ignored); without them FINRA is skipped. |
 
 On the first-party Claude API, the adapter enables server-side refusal fallback. The audit trail records which model served each turn.
 
@@ -114,10 +117,21 @@ The repository does not include market data. `ingest` downloads it from public s
 - **FRED.** US Treasury yields, curve spreads, the fed funds rate and breakevens. Some series are third-party data republished by FRED under their owners' terms: ICE BofA option-adjusted spreads, Moody's corporate yields and Cboe VIX. Check those terms before you redistribute any of them.
 - **SEC EDGAR.** 8-K filing histories for a fixed panel of large issuers. Requests follow the SEC fair-access policy.
 - **News RSS.** Recent headlines, used for live event typing only and never for backtests.
+- **DTCC public swap data.** Daily CFTC and SEC credit files from mid-2024 (DTCC keeps about 2.5 years). They give the CDX IG 5Y spread, the CDX HY price, index and single-name CDS volume, and new trading by reference entity. Large notionals are capped, trade direction is not public and terminations are mostly missing, so the change in CDS outstanding per issuer is not available from free data.
+- **SEC N-PORT.** Quarterly bond-level holdings, cash and monthly creations and redemptions. IG: USIG (benchmark proxy for the ICE BofA US Corporate index), LQD, IGIB, VCIT and the active funds PIGIX and VFIDX. HY: USHY (benchmark proxy for the ICE BofA US High Yield index), the ETFs HYG, JNK, SJNK, SHYG, HYLB, ANGL and FALN, and the active funds VWEHX (Vanguard), PHIYX (PIMCO), PRHYX (T. Rowe Price), AHITX (American Funds), OHYFX (JPMorgan), FAGIX and SPHIX (Fidelity), LHYAX (Lord Abbett) and MWHYX (MetWest). Fund series ids come from the SEC's `company_tickers_mf.json`. Used for fund flows, cash cover of redemptions, active weights against each fund's benchmark (USIG or USHY) and evaluated bond-price changes. Filed about 60 days after quarter end and dated by filing date.
+- **ETF issuer websites.** Full holdings as each issuer publishes them (SEC Rule 6c-11): iShares daily (LQD, USIG, IGSB, IGIB, QLTA, LQDB, HYG, USHY, SHYG, FALN) with par, price, yield, duration, sector and shares outstanding; SPDR daily (SPBO, SPSB, SPIB, SPLB, JNK, SJNK) plus NAV and shares-outstanding history back to inception; Vanguard month-end (VCIT, VCSH, VCLT, VTC). Gives daily ETF flows, issuer-level ETF buying and selling, and per-bond spread over the Treasury curve. iShares serves only the latest day, so run `ingest` every business day to build its history.
+- **FINRA TRACE aggregates.** Daily corporate market breadth (advances, declines, volume, 52-week highs and lows), 144A breadth and market sentiment (customer buy, customer sell, inter-dealer, affiliate) for investment grade, high yield and all securities, from the FINRA API (`fixedIncomeMarket` group, about 3 years of history, credentials needed). Derived: customer net buying and advances minus declines. All become research features; the snapshot shows five headline series.
+- **Issuer reference (free).** Every corporate bond held by those funds is grouped by issuer (first six CUSIP characters). OpenFIGI maps one bond per issuer to its Bloomberg issuer ticker; the SEC's `company_tickers.json` maps that ticker to a CIK, which gives the SEC industry (SIC), the last year of 8-K filings and the equity ticker. Subsidiaries map to the listed parent (Ford Motor Credit to Ford). Private HY issuers have no listed parent and stay unlinked. Index membership is the issuer's weight in USIG (IG) and USHY (HY). Headlines are tagged to issuers by name, and the largest 20 HY and 10 IG issuers get their own news query each run. Linked issuers are context for agents and the Credit tab, not research features: the EDGAR count features keep their fixed issuer panel. No licensed CUSIP master is used.
+- **Federal Register.** Daily count of final and proposed rules from the Fed, OCC, FDIC, SEC and Treasury.
+- **Derived.** CDX-cash basis (CDX IG minus IG OAS) and the 60-day correlation of S&P 500 returns with IG OAS changes.
+
+Market-wide daily series are backtestable features. Issuer- and bond-level detail (CDS by entity, holdings by bond) is live context for the agents through the `credit_intel` tool. Every in-sample backtest also runs an anchored walk-forward optimisation of the feature window inside the in-sample period; the evaluator requires it to hold up (`walk_forward_holds`) before the single holdout look. Each approved or pending signal is mapped to a trade idea (instrument and direction) for a human. No agent can place an order.
 
 ## Limitations
 
 - Index-level spreads only, with no bond-level prices, returns or transaction costs. FRED keeps only about three years of the ICE spread series.
+- Fund positioning comes from N-PORT, published about 60 days after quarter end; ETF holdings are daily but iShares history starts at the first ingest. These are live context, too short to backtest.
+- Issuer links rely on OpenFIGI's issuer ticker matching an SEC ticker. Private HY issuers and some foreign banks stay unlinked, and headline tagging by name can mis-tag a headline.
 - Statistical deflation is Bonferroni on the trial count. The roadmap adds PBO/CSCV and a deflated Sharpe ratio.
 - The model was trained on data covering most of the holdout period (2011 onwards). The holdout guards against overfitting from searching many hypotheses, not against what the model already knows about market history. A forward test on data after the model's cutoff is the real check.
 - The 8-K issuer panel is chosen from today's large issuers, so firms that defaulted or were acquired are missing (survivorship bias).

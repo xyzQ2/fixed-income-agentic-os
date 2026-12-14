@@ -257,6 +257,7 @@ def test_openai_compat_length_and_bad_arguments():
 
 
 def test_reevaluation_keeps_history_uses_original_hurdle_and_fails_closed(env, tmp_path, monkeypatch):
+    monkeypatch.setattr(R, "walk_forward", lambda *a, **k: {"folds": 5, "pooled_t": 3.0, "pct_folds_positive": 1.0})  # mechanics only
     s = Store(str(tmp_path / "re.db"))
     src = env[0].q("SELECT sid, date, value FROM series")
     s.x("INSERT INTO series VALUES(?,?,?)", [(r["sid"], r["date"], r["value"]) for r in src], many=True)
@@ -285,3 +286,124 @@ def test_reevaluation_keeps_history_uses_original_hurdle_and_fails_closed(env, t
     monkeypatch.setattr(A, "evaluator_verdict", boom)
     A.reevaluate(s, cassette(tmp_path, []), "again", brief=False)
     assert s.q("SELECT status FROM trials WHERE id=?", (ta,))[0]["status"] == "vetoed"  # no verdict, no promotion
+
+
+# ----------------------------------------------------------------------------- IG credit layer
+from agentos import credit as C
+
+
+def test_entity_key_matches_name_variants_and_keeps_isins():
+    assert C.entity_key("ORACLE CORPORATION") == C.entity_key("Oracle Corp.") == "ORACLE"
+    assert C.entity_key("US617446HD43", "US617446HD43") == "US617446HD43"
+    assert C.entity_key(None, "9F9652") == "9F9652"
+
+
+def test_dtcc_parsers_pick_on_the_run_index_and_net_single_names():
+    cftc = pd.DataFrame({"Action type": ["NEWT", "NEWT", "NEWT", "NEWT", "TERM"],
+                         "UPI FISN": ["NA/CDS Corp Idx", "NA/CDS Corp Idx", "NA/CDS Corp Idx", "NA/CDS Idx Swt", "NA/CDS Corp Idx"],
+                         "UPI Underlier Name": ["CDX.NA.IG", "CDX.NA.IG", "CDX.NA.IG", "CDX.NA.IG", "CDX.NA.IG"],
+                         "Expiration Date": ["2031-12-20", "2031-12-20", "2036-12-20", "2031-12-20", "2031-12-20"],
+                         "Spread-Leg 1": ["0.0059", "0.0061", "0.0098", "0.0012", "0.0070"],
+                         "Notional amount-Leg 1": ["10,000,000", "50,000,000+", "5,000,000", "1,000,000", "9,000,000"],
+                         "Notional currency-Leg 1": ["USD"] * 5})
+    cftc = pd.concat([cftc, cftc.iloc[[0]].assign(**{"Spread-Leg 1": "0.0060"})])  # three on-the-run prints needed
+    (row,) = C._parse_cftc(cftc, "2026-12-09")
+    assert row[1] == "IG" and row[2] == "2031-12-20" and abs(row[3] - 60.0) < 1e-6 and row[4] == 75.0  # swaption, TERM excluded
+    sec = pd.DataFrame({"Action type": ["NEWT", "TERM", "NEWT"], "UPI FISN": ["NA/CDS Corp SN Sr"] * 3,
+                        "Underlying Asset Name": ["ORACLE CORPORATION", "Oracle Corp.", "Whirlpool Corporation"],
+                        "Underlier ID-Leg 1": ["x", "y", "z"], "Notional amount-Leg 1": ["5,000,000+", "2,000,000", "3,000,000"],
+                        "Notional currency-Leg 1": ["USD", "USD", "USD"]})
+    got = {r[1]: r for r in C._parse_sec(sec, "2026-12-09")}
+    assert got["ORACLE"][2:] == (5.0, 2.0, 2) and got["WHIRLPOOL"][2] == 3.0
+
+
+def test_parse_nport_reads_holdings_cash_and_flows():
+    xml = b"""<edgarSubmission xmlns="http://www.sec.gov/edgar/nport"><formData>
+      <genInfo><seriesName>F</seriesName><seriesId>S1</seriesId><repPdDate>2026-08-31</repPdDate></genInfo>
+      <fundInfo><netAssets>1000</netAssets><cshNotRptdInCorD>5</cshNotRptdInCorD>
+        <returnInfo><mon1Flow redemption="10" reinvestment="0" sales="30"/></returnInfo></fundInfo>
+      <invstOrSecs>
+        <invstOrSec><name>AFLAC</name><lei>L1</lei><title>Aflac 3.6 2030</title><cusip>001055BJ0</cusip>
+          <identifiers><isin value="US001055BJ00"/></identifiers><balance>100</balance><units>PA</units>
+          <valUSD>95</valUSD><pctVal>9.5</pctVal><assetCat>DBT</assetCat><issuerCat>CORP</issuerCat>
+          <debtSec><maturityDt>2030-04-01</maturityDt><annualizedRt>3.6</annualizedRt></debtSec></invstOrSec>
+        <invstOrSec><name>BlackRock Cash</name><cusip>066922519</cusip><balance>20</balance><units>NS</units>
+          <valUSD>20</valUSD><pctVal>2</pctVal><assetCat>STIV</assetCat></invstOrSec>
+        <invstOrSec><name>SL collateral</name><cusip>066922477</cusip><balance>500</balance><units>NS</units>
+          <valUSD>500</valUSD><pctVal>50</pctVal><assetCat>STIV</assetCat>
+          <securityLending><cashCollateralCondition cashCollateralVal="500" isCashCollateral="Y"/></securityLending></invstOrSec>
+      </invstOrSecs></formData></edgarSubmission>"""
+    p = C.parse_nport(xml)
+    assert p["period"] == "2026-08-31" and p["cash_usd"] == 25  # securities-lending collateral is not cash and p["flows"]["mon1"]["sales"] == 30
+    h = p["holdings"][0]
+    assert h["isin"] == "US001055BJ00" and h["par"] == 100 and h["issuer_cat"] == "CORP" and h["coupon"] == 3.6 and p["holdings"][1]["par"] is None
+
+
+def test_walk_forward_stays_inside_in_sample(env):
+    _, f = env
+    start, cut = f.split(GOOD)
+    wf = R.backtest(f, GOOD, "is")["walk_forward"]
+    assert wf["folds"] == R.WF_FOLDS and all(pd.Timestamp(x["test_start"]) < cut for x in wf["by_fold"])
+    assert "walk_forward_holds" in R.evaluate(f, GOOD, 1, [])["gates"]
+
+
+def test_trade_idea_maps_direction_and_abstains_near_zero():
+    assert "buy protection" in A.trade_idea({"target": "CDX_IG_5Y", "horizon": 5}, 0.3, 1.2)
+    assert "flattener" in A.trade_idea({"target": "T10Y2Y", "horizon": 20}, -2.0, 1.0)  # sign of signal, as backtested
+    assert "no trade" in A.trade_idea({"target": "DGS10", "horizon": 20}, 5.0, 0.1)
+
+
+def test_etf_parsers_and_flow_math(tmp_path):
+    from agentos import etf as E
+    ish = (b'iShares X\nFund Holdings as of,"Dec 10, 2026"\nInception Date,"Jul 22, 2002"\nShares Outstanding,"1,000.00"\n'
+           b'Stock,"-"\n\nName,Sector,Asset Class,Market Value,Weight (%),Notional Value,Par Value,CUSIP,ISIN,SEDOL,Price,Location,'
+           b'Exchange,Currency,Duration,YTM (%),FX Rate,Maturity,Coupon (%)\n'
+           b'"ACME CORP","Banking","Fixed Income","95,000.00","95.0","95,000.00","100,000.00","000000AA1","US000000AA11","-",'
+           b'"95.00","United States","-","USD","5.00","5.50","1.00","Jan 01, 2031","4.00"\n\n"The content is for information only."\n')
+    asof, shares, hold = E.parse_ishares(ish)
+    assert asof == "2026-12-10" and shares == 1000 and len(hold) == 1 and hold[0]["par"] == 100000 and hold[0]["ytm"] == 5.5
+    s = Store(str(tmp_path / "e.db")); s.db.executescript(E.SCHEMA)
+    s.x("INSERT INTO etf_fund VALUES(?,?,?,?,?,?)", [("F", "2026-12-09", "spdr", 100, 10.0, 1000), ("F", "2026-12-10", "spdr", 150, 10.0, 1500)], many=True)
+    assert E.flows(s, ["F"])["F"].iloc[-1] == 50 * 10.0 / 1e6  # change in shares x NAV, USD mm
+
+
+def test_finra_series_tags_ig_hy_and_derives_net_customer_buying():
+    d = "2026-12-11"
+    rows = [{"tradeReportDate": d, "tradeType": t, "productCategory": p, "totalVolume": v, "totalTrades": 1}
+            for t, p, v in [("investment grade", "customer buy", 100.0), ("investment grade", "customer sell", 70.0),
+                            ("church bonds", "customer buy", 5.0)]]
+    out = C.finra_series("SNT", "corporateMarketSentiment", rows)
+    assert out["FINRA_SNT_IG_NETCUSTBUY"][1].loc[d] == 30.0
+    assert not any("CHURCH" in k for k in out) and "FINRA_SNT_IG_CBUY_TOTALVOLUME" in out
+    brd = C.finra_series("BRD", "corporateMarketBreadth",
+                         [{"tradeReportDate": d, "productCategory": "investment grade", "advances": 9, "declines": 4}])
+    assert brd["FINRA_BRD_IG_ADVMINUSDEC"][1].loc[d] == 5
+
+
+def test_hy_funds_use_the_hy_benchmark_proxy():
+    assert C.bench("PHIYX") == "USHY" and C.bench("HYG") == "USHY" and C.bench("PIGIX") == "USIG"
+    assert len({v[0] for v in C.FUNDS.values()}) == len(C.FUNDS)  # no fund series twice
+
+
+def test_issuer_linking_and_news_tagging(tmp_path, monkeypatch):
+    from agentos import etf as E, refdata as F
+    s = Store(str(tmp_path / "r.db"))
+    s.db.executescript(C.SCHEMA + E.SCHEMA)
+    rows = [("USHY", "2026-12-11", "345370AB1", None, "FORD MOTOR CO 144A", "Consumer Cyclical", "Fixed Income", 1e6, 2e6, 0.5,
+             None, None, None, None, None),
+            ("USIG", "2026-12-11", "00206RAA1", None, "AT&T INC", "Communications", "Fixed Income", 1e6, 1e6, 0.4,
+             None, None, None, None, None)]
+    s.x("INSERT INTO etf_hold VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows, many=True)
+    monkeypatch.setattr(F, "sec_tickers", lambda offline=False: {"F": (37996, "FORD MOTOR CO"), "T": (732717, "AT&T INC.")})
+    assert F.figi_root({"data": [{"ticker": "F 6.1 08/19/32", "name": "FORD MOTOR CO"}]}) == ("F", "FORD MOTOR CO")
+    assert F.figi_root({"warning": "No identifier found."}) == (None, None)
+    F.link(s, offline=True)
+    s.x("UPDATE issuer_ref SET figi_ticker='F', mapped='x' WHERE cusip6='345370'")
+    F.link(s, offline=True)
+    ford = s.q("SELECT * FROM issuer_ref WHERE cusip6='345370'")[0]
+    assert (ford["cls"], ford["cik"], ford["name"]) == ("HY", 37996, "FORD MOTOR CO")
+    s.x("INSERT INTO docs VALUES('news:1','news',NULL,'Ford Motor recalls trucks','u',NULL,'2026-12-12','2026-12-12',0)")
+    s.x("INSERT INTO docs VALUES('news:2','news',NULL,'Ford family buys a boat','u',NULL,'2026-12-12','2026-12-12',0)")
+    assert F.tag_news(s) == 1
+    assert s.q("SELECT issuer FROM docs WHERE id='news:1'")[0]["issuer"] == "issuer:37996"
+    assert F.issuer_profile(s, "F")["held_by"][0]["fund"] == "USHY"

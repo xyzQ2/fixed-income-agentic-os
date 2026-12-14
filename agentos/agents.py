@@ -10,6 +10,7 @@ import json, uuid
 
 
 from . import research as R
+from .credit import credit_intel
 from .data import THEMES, ingest_all
 from .kernel import Agent, Tool, obj, run_agent
 from .store import now
@@ -19,6 +20,18 @@ EVENT_TYPES = ["guidance_cut", "guidance_raise", "earnings_beat", "earnings_miss
                "default_or_distress", "exec_departure", "litigation_regulatory", "capex_announcement", "layoffs",
                "shareholder_return", "central_bank_policy", "macro_data", "fiscal_policy", "other"]
 SPEC = R.SPEC_SCHEMA
+# target -> (instrument, trade when the signal says the target RISES, trade when it says it FALLS)
+TRADES = {
+    "CDX_IG_5Y": ("CDX.NA.IG 5Y", "buy protection (short credit)", "sell protection (long credit)"),
+    "BAMLC0A0CM": ("IG cash credit, e.g. LQD vs duration-matched Treasuries", "underweight IG spread", "overweight IG spread"),
+    "BAMLC0A3CA": ("single-A cash credit", "underweight A spread", "overweight A spread"),
+    "BAMLC0A4CBBB": ("BBB cash credit", "underweight BBB spread", "overweight BBB spread"),
+    "BAA10Y": ("Baa corporates vs 10Y UST", "underweight credit", "overweight credit"),
+    "AAA10Y": ("Aaa corporates vs 10Y UST", "underweight credit", "overweight credit"),
+    "BAMLH0A0HYM2": ("HY cash credit (HY OAS)", "underweight HY spread", "overweight HY spread"),
+    "DGS2": ("2Y UST", "short duration", "long duration"), "DGS10": ("10Y UST", "short duration", "long duration"),
+    "DGS30": ("30Y UST", "short duration", "long duration"), "T10Y2Y": ("UST 2s10s", "steepener", "flattener"),
+}
 DIRECTIONS = ["positive", "negative", "neutral"]
 
 
@@ -163,7 +176,7 @@ def researcher_agent(store, llm, frame, run_id, max_submissions):
 
     def list_universe():
         rng = {sid: (str(s.first_valid_index().date()), str(s.last_valid_index().date()))
-               for sid, s in frame.w.items()}
+               for sid, s in frame.w.items() if s.first_valid_index() is not None}  # None: not ingested yet
         return {"features": {k: {"desc": v, "history": rng.get(k)} for k, v in R.FEATURES.items()},
                 "targets": {t: rng.get(t) for t in R.TARGETS}, "transforms": R.TRANSFORMS, "windows": R.WINDOWS,
                 "horizons_bdays": R.HORIZONS, "target_definition": "forward change in bp over horizon",
@@ -230,6 +243,7 @@ def researcher_agent(store, llm, frame, run_id, max_submissions):
         Tool("trial_history", "Your research memory: past trials, IS stats, verdicts, and the current deflated hurdle.",
              obj({"limit": {"type": "integer"}}), trial_history),
         Tool("suggest_families", "Thompson-sampling allocator over hypothesis families.", obj({}), suggest_families),
+        credit_tool(store),
         Tool("backtest_in_sample", "In-sample walk-forward test of a spec. Every distinct spec counts as a trial "
              "and raises the significance hurdle for everything.", obj({"spec": SPEC}), backtest_in_sample),
         Tool("submit_hypothesis", "Submit a spec to the independent evaluator (one-shot holdout test + critique). "
@@ -239,14 +253,37 @@ def researcher_agent(store, llm, frame, run_id, max_submissions):
     ]
     system = (
         "You are the autonomous Research agent of a fixed-income research OS at a regulated asset manager. "
-        "Goal: discover robust, economically-motivated predictive signals for Treasury yields, curve and credit "
-        "spreads. You choose what to investigate. Use trial_history (memory) and suggest_families to avoid "
+        "Goal: discover robust, economically-motivated predictive signals for investment-grade and high-yield credit spreads (IG and HY "
+        "cash OAS, CDX IG), Treasury yields and the curve, using rates, CDS, flow, FINRA TRACE breadth and customer "
+        "flow, equity, macro, regulatory and filing features. CDS and basis series start mid-2024 and FINRA TRACE "
+        "late 2023, so only short windows and horizons have enough history there. In-sample results include an anchored walk-forward check that must hold up (it fails when "
+        "there is too little history to run it). You choose what to investigate. Use trial_history (memory) and suggest_families to avoid "
         "repeating dead ends, kg_context for current themes and events, backtest_in_sample to explore. "
         "Every in-sample look raises the deflated hurdle, so explore deliberately (a handful of specs per idea), "
         "not by grid search. Submit only specs you believe will clear the gates; when one is not promoted, read the "
         "in-sample gates and feedback and revise the idea, not just the parameters. You never see out-of-sample "
         "numbers or which holdout gates failed, and near-copies of a tested signal are refused. Finish with a short summary of what you learned and what to try next cycle.")
     return Agent("researcher", system, tools, effort="high", max_turns=30, token_budget=600_000)
+
+
+def credit_tool(store):
+    return Tool("credit_intel", "Issuer- and bond-level IG and HY credit context (live, not backtested). section: "
+                "cds = single-name CDS names with the most new trading and unusual volume vs their 60-day average, last 5 "
+                "days (DTCC public trades; gross, direction unknown); "
+                "flows = IG and HY fund cash %, monthly creations/redemptions, and months of redemptions covered by cash (SEC N-PORT); "
+                "positioning = an active fund's issuer weights vs its benchmark proxy (USIG for IG, USHY for HY) and their quarterly change; "
+                "bonds = bond-level evaluated price changes between the last two N-PORT periods; "
+                "etf_flows = daily ETF creations/redemptions (1d/5d/20d, USD mm) from issuer websites; "
+                "etf_activity = issuers ETFs net bought/sold (change in par between daily holdings files); "
+                "bond_spreads = per-bond spread over the Treasury curve and cheap/rich vs sector median (iShares daily); "
+                "issuers = largest issuers held, with equity ticker, SEC CIK, industry and index weights (query IG or HY); "
+                "issuer = one issuer's funds, 8-K filings, news and CDS trading (query = ticker, CUSIP or name).",
+                obj({"section": {"type": "string", "enum": ["cds", "flows", "positioning", "bonds", "etf_flows", "etf_activity",
+                                                            "bond_spreads", "issuers", "issuer"]},
+                     "fund": {"type": "string", "description": "optional fund ticker. IG: USIG, LQD, IGIB, IGSB, VCIT, PIGIX, VFIDX. "
+                              "HY: USHY, HYG, JNK, SJNK, SHYG, VWEHX, PHIYX, PRHYX, AHITX, OHYFX, FAGIX, SPHIX, LHYAX, MWHYX"},
+                     "query": {"type": "string", "description": "issuers: IG or HY; issuer: ticker, CUSIP or name"}}),
+                lambda section, fund=None, query=None: credit_intel(store, section, fund, query))
 
 
 # ----------------------------------------------------------------------------- briefing agent
@@ -262,6 +299,15 @@ def theme_pressure(store, days):
     return out
 
 
+def trade_idea(spec, signal, z):
+    """Map a live signal to an instrument and direction with the backtested rule (position = sign of the signal),
+    abstaining when the signal is unremarkable against its history. A research idea for a human, never an order."""
+    inst, up, down = TRADES[spec["target"]]
+    if abs(z) < 0.5 or signal == 0:
+        return f"{inst}: no trade (signal within 0.5 sd of its history)"
+    return f"{inst}: {up if signal > 0 else down}, horizon {spec['horizon']} business days"
+
+
 def live_signals(store, frame):
     out = []
     for r in store.q("SELECT id, spec, status, oos_stats FROM trials WHERE status IN ('approved','pending_approval')"):
@@ -275,19 +321,29 @@ def live_signals(store, frame):
         out.append({"trial_id": r["id"], "status": r["status"], "family": R.family(spec), "spec": spec,
                     "as_of": str(s.index[-1].date()), "signal": round(float(s.iloc[-1]), 3), "signal_z_hist": round(z, 2),
                     "implied": f"{spec['target']} {'above' if z > 0 else 'below'}-typical change over {spec['horizon']}bd",
-                    "oos_ic": oos.get("ic"), "oos_spread_bp": oos.get("spread_bp")})
+                    "trade_idea": trade_idea(spec, float(s.iloc[-1]), z), "oos_ic": oos.get("ic"), "oos_spread_bp": oos.get("spread_bp"),
+                    "oos_sharpe_ann": oos.get("sharpe_ann"),
+                    "walk_forward": {k: v for k, v in (json.loads(r["oos_stats"] or "{}").get("is", {}).get("walk_forward") or {}).items()
+                                     if k != "by_fold"}})
     return out
+
+
+# FINRA yields ~100 series; the snapshot shows these, the rest stay research features.
+FINRA_HEADLINE = {"FINRA_SNT_IG_NETCUSTBUY", "FINRA_SNT_HY_NETCUSTBUY", "FINRA_BRD_IG_ADVMINUSDEC",
+                  "FINRA_BRD_IG_TOTALVOLUME", "FINRA_B144_IG_TOTALVOLUME"}
 
 
 def market_snapshot(frame):
     w = frame.w.dropna(how="all").tail(260)
     out = {}
-    for sid in R.FRED_IDS:
+    for sid in R.FEATURES:
+        if sid.startswith("FINRA_") and sid not in FINRA_HEADLINE:
+            continue
         s = w[sid].dropna()
-        if len(s) > 21:
-            d = float(s.iloc[-1] - s.iloc[-21])  # VIX is an index level: its change is in points, not bp
+        if len(s) > 21 and sid not in R.COUNTS:
+            d = float(s.iloc[-1] - s.iloc[-21])  # only %-quoted series convert to bp; the rest change in their own units
             out[sid] = {"last": round(float(s.iloc[-1]), 3),
-                        **({"chg_20d_pts": round(d, 2)} if sid == "VIXCLS" else {"chg_20d_bp": round(d * 100, 1)}),
+                        **({"chg_20d_bp": round(d * 100, 1)} if "%" in R.FEATURES[sid] else {"chg_20d": round(d, 3)}),
                         "z_1y": round(float((s.iloc[-1] - s.mean()) / (s.std() or 1)), 2), "as_of": str(s.index[-1].date())}
     return out
 
@@ -301,9 +357,10 @@ def briefing_agent(store, frame, run_id):
         return {"saved": True}
 
     tools = [
-        Tool("live_signals", "Current readings of approved and pending-approval hypotheses.", obj({}),
+        credit_tool(store),
+        Tool("live_signals", "Current readings of approved and pending-approval hypotheses, each with a trade idea.", obj({}),
              lambda: live_signals(store, frame)),
-        Tool("market_snapshot", "Latest level, 20d change (bp) and 1y z-score of every bond/macro series.", obj({}),
+        Tool("market_snapshot", "Latest level, 20d change and 1y z-score of every market, CDS, flow and macro series.", obj({}),
              lambda: market_snapshot(frame)),
         Tool("theme_pressure", "Typed-event counts by theme and credit direction over the last N days (live-only, "
              "not backtested).", obj({"days": {"type": "integer"}}), lambda days: theme_pressure(store, days)),
@@ -311,10 +368,14 @@ def briefing_agent(store, frame, run_id):
              lambda: store.q("SELECT id, family, status, critique FROM trials WHERE run_id=? AND kind='submitted'", (run_id,))),
         Tool("write_brief", "Save the final signal brief (markdown).", obj({"markdown": {"type": "string"}}), write_brief),
     ]
-    system = ("You are the Briefing agent. Write a concise signal brief for fixed-income PMs: market state, live "
-              "signals with their evidence and approval status, notable typed events by theme, research outcomes "
-              "this cycle, and caveats. Label pending_approval signals as NOT yet approved by a human, and news "
-              "theme pressure as live-only/unvalidated. No trade recommendations. Call write_brief once.")
+    system = ("You are the Briefing agent. Write a concise IG and HY credit brief for fixed-income PMs: market "
+              "state (spreads vs Treasuries, CDX, equity-credit correlation, macro), single-name CDS activity, fund "
+              "flows and cash vs redemptions, active positioning vs benchmark (IG funds vs USIG, HY funds "
+              "vs USHY), the largest issuers and any with notable 8-K filings, news or CDS trading (credit_intel issuer), notable bond moves, live signals with "
+              "their trade ideas, walk-forward and holdout evidence and approval status, typed events by theme, research "
+              "outcomes, and caveats. Trade ideas come only from live_signals: label pending_approval ones NOT yet "
+              "approved by a human, and say they are research ideas, not orders. Label news theme pressure and "
+              "credit_intel as live context, not backtested. Call write_brief once.")
     return Agent("briefer", system, tools, effort="medium", max_turns=8, token_budget=150_000)
 
 
