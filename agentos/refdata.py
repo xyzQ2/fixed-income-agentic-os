@@ -41,7 +41,9 @@ def universe(store):
     if df.empty:
         return df
     df["cusip6"] = df.cusip.str[:6]
-    df["cls"] = df.fund.map(lambda f: FUNDS.get(f, (None, "IG"))[1])
+    hy_etfs = {"HYG", "USHY", "SHYG", "FALN", "HYBB", "HYDB", "HYGH", "JNK", "SJNK", "ANGL", "SRLN",
+               "IBHG", "IBHH", "IBHI", "IBHJ", "IBHK", "IBHL"}
+    df["cls"] = df.fund.map(lambda f: "HY" if f in hy_etfs else FUNDS.get(f, (None, "IG"))[1])
     df["issuer"] = df.issuer.fillna("").str.replace(r"\s+(144A|REGS|MTN)\b.*$", "", regex=True).str.strip()
     g = df.groupby("cusip6")
     out = pd.DataFrame({
@@ -170,7 +172,7 @@ def tag_news(store):
             names[k] = f"issuer:{r['cik']}"
     pats = sorted(names, key=len, reverse=True)
     n = 0
-    for d in store.q("SELECT id, title FROM docs WHERE source='news' AND issuer IS NULL"):
+    for d in store.q("SELECT id, title FROM docs WHERE source IN ('news','gdelt','finnhub','polygon','x_social') AND issuer IS NULL"):
         t = " " + re.sub(r"[^A-Z0-9&]+", " ", (d["title"] or "").upper()) + " "
         hit = next((p for p in pats if f" {p} " in t), None)
         if hit:
@@ -247,13 +249,23 @@ def issuer_profile(store, q):
     node = f"issuer:{cik}" if cik else None
     filings = store.q("SELECT valid_time date, title, url FROM docs WHERE issuer=? AND source LIKE 'edgar_8k%' "
                       "ORDER BY valid_time DESC LIMIT 15", (node,)) if node else []
-    news = store.q("SELECT valid_time date, title, url FROM docs WHERE issuer=? AND source='news' "
-                   "ORDER BY valid_time DESC LIMIT 15", (node,)) if node else []
+    news = store.q("SELECT source, valid_time date, title, url FROM docs "
+                   "WHERE issuer=? AND source IN ('news','gdelt','finnhub','polygon','x_social') "
+                   "ORDER BY valid_time DESC LIMIT 20", (node,)) if node else []
+    from . import fundamentals as FN
+    xbrl = FN.fundamentals_as_of(store, cik) if cik else None
+    has_rt = store.q("SELECT name FROM sqlite_master WHERE type='table' AND name='bond_rating_tier'")
+    tiers = (store.q(
+        f"SELECT tier, count(*) bonds, sum(is_fallen_angel) fallen_angels FROM bond_rating_tier "
+        f"WHERE cusip6 IN ({ph}) AND asof=(SELECT max(asof) FROM bond_rating_tier) GROUP BY tier", tuple(c6))
+        if has_rt else [])
     keys = {entity_key(r["name"]) for r in refs if cik is None or r["cik"] == cik} | ({entity_key(refs[0]["sec_name"])} if refs[0]["sec_name"] else set())
     cds = store.q(f"SELECT date, entity, newt_mm, trades FROM cds_entity WHERE entity IN ({','.join('?' * len(keys))}) "
                   f"ORDER BY date DESC LIMIT 20", tuple(keys))
     keep = ["cusip6", "name", "cls", "sector", "ticker", "cik", "sec_name", "sic_desc", "ig_index_pct", "hy_index_pct", "n_bonds"]
     return {"issuer": {k: refs[0][k] for k in keep}, "issuer_codes": c6,
             "other_matches": [r["name"] for r in refs[1:6] if r["cusip6"] not in c6],
+            "etf_implied_ratings": tiers,
+            "xbrl_fundamentals_pit": xbrl,
             "held_by": held, "filings_8k": filings, "news": news,
             "cds_single_name_trading": cds or "no DTCC single-name trades matched this name"}

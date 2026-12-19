@@ -61,6 +61,7 @@
   .panel .body { padding:16px 20px }
   .panel.primary { border-top:3px solid var(--teal) }
   .cols { display:grid; grid-template-columns:minmax(0,3fr) minmax(0,2fr); gap:20px; align-items:start }
+  #alpha .cols { grid-template-columns:minmax(0,1fr) minmax(0,1fr) }
 
   /* Figures band: one row of facts, not a card per number */
   .figures { display:flex; flex-wrap:wrap; margin:0 0 20px; background:var(--surface); border:1px solid var(--rule); border-radius:4px }
@@ -197,12 +198,13 @@
     <button role="tab" data-t="overview" aria-selected="true">Overview</button>
     <button role="tab" data-t="trials" aria-selected="false">Hypotheses <span class="badge" id="navbadge" aria-label="awaiting review"></span></button>
     <button role="tab" data-t="signals" aria-selected="false">Signals and markets</button>
+    <button role="tab" data-t="alpha" aria-selected="false">Alpha, RV and funding</button>
     <button role="tab" data-t="credit" aria-selected="false">Credit: issuers and funds</button>
     <p>Research</p>
     <button role="tab" data-t="run" aria-selected="false">Research runs</button>
     <button role="tab" data-t="kg" aria-selected="false">Knowledge graph</button>
   </nav>
-  <footer>Public data only: FRED, SEC EDGAR and N-PORT, DTCC swap data, FINRA TRACE aggregates, ETF issuer holdings, Federal Register, news headlines. Research output, not investment advice. No agent can place trades.</footer>
+  <footer>Public &amp; desk data: FRED, Treasury.gov, NY Fed SOFR &amp; dealers, OFR FSI, SEC EDGAR (8-K, N-PORT, XBRL), DTCC credits &amp; SOFR swaps, FINRA TRACE, 36 ETFs, Finnhub, Massive/Polygon. Research only — no agent places orders.</footer>
 </aside>
 
 <div class="page">
@@ -240,8 +242,31 @@
       <div class="panel"><header><h2>Hypothesis signals today</h2><small>Approved and awaiting review</small></header>
         <div class="scroll"><table id="sigtab"></table></div></div>
       <div class="cols">
-        <div class="panel"><header><h2>Market snapshot</h2><small>FRED, DTCC, derived; daily</small></header><div class="scroll"><table id="mkttab"></table></div></div>
+        <div class="panel"><header><h2>Market snapshot</h2><small>FRED, Treasury.gov, NY Fed, OFR FSI, DTCC, TRACE, ETFs; daily</small></header><div class="scroll"><table id="mkttab"></table></div></div>
         <div class="panel"><header><h2>Theme pressure, last 14 days</h2><small>Typed news events, live only</small></header><div class="scroll"><table id="themetab"></table></div></div>
+      </div>
+    </section>
+
+    <section id="alpha" hidden>
+      <p class="lede">Cross-sectional fixed-income alpha, YTW spread relative value, funding plumbing and ETF-implied rating migrations — all computed on real market, SEC XBRL and daily Rule 6c-11 ETF holdings data.</p>
+      <dl class="figures" id="fundingfigs"></dl>
+      <div class="cols">
+        <div class="panel"><header><h2>HY maturity term structure (iBonds 2027–2032)</h2><small>Weighted YTW, mod. duration &amp; median spread vs full UST curve</small></header>
+          <div class="scroll"><table id="termtab"></table></div></div>
+        <div class="panel"><header><h2>ETF-implied rating tiers &amp; Fallen Angels</h2><small id="ratemeta">0-day lag across QLTA, LQDB, HYBB, FALN, ANGL, USHY, CLOA, BCLO, SRLN</small></header>
+          <div class="scroll"><table id="ratetab"></table></div></div>
+      </div>
+      <div class="cols">
+        <div class="panel"><header><h2>Merton equity-to-credit divergence</h2><small id="mertmeta">Listed parent equity returns &amp; vol vs bond YTW spreads</small></header>
+          <div class="scroll"><table id="merttab"></table></div></div>
+        <div class="panel"><header><h2>Cheap HYG curve RV (net of 45 bp bid-ask)</h2><small id="rvmeta">Non-callable bonds vs sector · rating · duration median</small></header>
+          <div class="scroll"><table id="rvtab"></table></div></div>
+      </div>
+      <div class="cols">
+        <div class="panel"><header><h2>PIT SEC XBRL high-leverage HY screen</h2><small>Strict filing-date point-in-time net leverage &amp; interest coverage</small></header>
+          <div class="scroll"><table id="levtab"></table></div></div>
+        <div class="panel"><header><h2>30-day primary supply &amp; 144A new issues</h2><small id="nimeta">Tracked automatically via iShares Effective Date</small></header>
+          <div class="scroll"><table id="nitab"></table></div></div>
       </div>
     </section>
 
@@ -263,10 +288,11 @@
 
     <section id="run" hidden>
       <div class="panel">
-        <header><h2>Start a research cycle</h2><small>The knowledge, researcher, evaluator and briefing agents run in turn. Uses the model API and costs money.</small></header>
+        <header><h2>Start a research cycle</h2><small>The 5-agent pod (optional Anomaly + Knowledge, Researcher, Evaluator, Trade Structuring &amp; Brief) runs in turn.</small></header>
         <div class="body form-row">
           <label class="field">Holdout submissions allowed<input id="subs" type="number" value="3" min="1" max="10"></label>
           <label class="field">News documents to read<input id="docs" type="number" value="60" min="0" max="200"></label>
+          <label class="check"><input id="pod" type="checkbox" checked> 5-agent pod (adds Anomaly agent)</label>
           <label class="check"><input id="offline" type="checkbox"> Use saved data snapshots (offline)</label>
           <button class="btn solid" id="go">Start cycle</button>
           <span id="runmsg" role="status" style="color:var(--ink-2);padding-bottom:8px"></span>
@@ -329,13 +355,33 @@ const signed = (v, d = 0) => v == null ? "–" : `<span class="${v > 0 ? "pos" :
 const STATUS = {pending_approval: "Awaiting review", approved: "Approved", rejected: "Failed gates", vetoed: "Vetoed by evaluator",
   rejected_by_human: "Rejected by reviewer", evaluating: "Evaluating", done: "Complete", running: "Running", queued: "Queued", error: "Error"};
 const status = s => `<span class="status s-${esc(s)}">${esc(STATUS[s] || s)}</span>`;
-const SER = {DGS2: "2Y Treasury yield", DGS10: "10Y Treasury yield", DGS30: "30Y Treasury yield", T10Y2Y: "2s10s curve",
-  T10Y3M: "3m10y curve", DFF: "Fed funds rate", T10YIE: "10Y breakeven inflation", VIXCLS: "VIX",
+const SER = {DGS1MO: "1M Treasury yield", DGS3MO: "3M Treasury yield", DGS6MO: "6M Treasury yield", DGS1: "1Y Treasury yield",
+  DGS2: "2Y Treasury yield", DGS3: "3Y Treasury yield", DGS5: "5Y Treasury yield", DGS7: "7Y Treasury yield",
+  DGS10: "10Y Treasury yield", DGS20: "20Y Treasury yield", DGS30: "30Y Treasury yield",
+  T10Y2Y: "2s10s curve", T10Y3M: "3m10y curve", DFF: "Fed funds rate", IORB: "Interest on reserve balances",
+  DFII5: "5Y TIPS real yield", DFII10: "10Y TIPS real yield", DFII30: "30Y TIPS real yield",
+  T5YIE: "5Y breakeven inflation", T10YIE: "10Y breakeven inflation", T5YIFR: "5Y5Y forward inflation",
+  RRPONTSYD: "Fed ON RRP take-up ($bn)", WRESBAL: "Bank reserves ($mm)", VIXCLS: "VIX",
+  SOFR: "SOFR overnight repo %", SOFR_DISPERSION: "SOFR p99-p01 dispersion (bp)", SOFR_VOL: "SOFR repo volume ($bn)",
+  SOFR_AVG30: "30d compounded SOFR %", SOFR_SWAP_2Y: "2Y SOFR OIS swap %", SOFR_SWAP_5Y: "5Y SOFR OIS swap %",
+  SOFR_SWAP_10Y: "10Y SOFR OIS swap %", SOFR_SWAP_30Y: "30Y SOFR OIS swap %",
+  SOFR_SPREAD_2Y: "2Y SOFR swap spread (bp)", SOFR_SPREAD_5Y: "5Y SOFR swap spread (bp)",
+  SOFR_SPREAD_10Y: "10Y SOFR swap spread (bp)", SOFR_SPREAD_30Y: "30Y SOFR swap spread (bp)",
+  PD_HY_CORP: "Primary Dealer HY inventory ($mm)", PD_IG_CORP: "Primary Dealer IG inventory ($mm)",
+  PD_UST_TOT: "Primary Dealer UST inventory ($mm)",
+  OFR_FSI: "OFR Financial Stress Index", OFR_FSI_CREDIT: "OFR FSI Credit", OFR_FSI_FUNDING: "OFR FSI Funding",
   BAA10Y: "Baa spread to 10Y", AAA10Y: "Aaa spread to 10Y", BAMLC0A0CM: "IG OAS (ICE BofA)", BAMLH0A0HYM2: "HY OAS (ICE BofA)",
+  BAMLH0A1HYBB: "BB HY OAS (ICE BofA)", BAMLH0A2HYB: "Single-B HY OAS (ICE BofA)", BAMLH0A3HYC: "CCC & Lower HY OAS (ICE BofA)",
+  BAMLH0A0HYM2EY: "HY effective yield % (ICE BofA)", HY_CCC_BB_SPREAD: "CCC minus BB HY spread", HY_IG_OAS_SPREAD: "HY minus IG OAS",
+  DRTSCILM: "Fed SLOOS C&I tightening %", STLFSI4: "St. Louis Fed Financial Stress",
+  ETF_HY_XS_UST: "Duration-hedged HY excess TR (HYG)", ETF_IG_XS_UST: "Duration-hedged IG excess TR (LQD)",
+  ETF_HY_IG_TR: "HYG / LQD total-return ratio", ETF_ANGL_PREMDISC: "ANGL Fallen Angel prem/disc %",
+  ETF_HY_FLOW_SPDR: "SPDR HY ETF cumulative flow ($mm)", ETF_LOAN_FLOW_SPDR: "SRLN Loan ETF cumulative flow ($mm)",
   EDGAR_8K_ALL: "8-K filings, all items", EDGAR_DEBT_ISSUE: "8-K debt issuance", EDGAR_MGMT_CHANGE: "8-K management changes", EDGAR_DISTRESS: "8-K distress items",
   EDGAR_EARNINGS: "8-K earnings releases", BAMLC0A3CA: "Single-A OAS (ICE BofA)", BAMLC0A4CBBB: "BBB OAS (ICE BofA)",
   SP500: "S&P 500", NFCI: "Financial conditions (Chicago Fed)", ICSA: "Initial jobless claims", DCOILWTICO: "WTI crude",
   FINRA_SNT_IG_NETCUSTBUY: "TRACE IG customer net buying ($mm/day)", FINRA_SNT_HY_NETCUSTBUY: "TRACE HY customer net buying ($mm/day)",
+  FINRA_S144_HY_NETCUSTBUY: "TRACE 144A HY customer net buying ($mm/day)", FINRA_TSY_NOM_D2CSHARE: "TRACE UST D2C volume share",
   FINRA_BRD_IG_ADVMINUSDEC: "TRACE IG advances minus declines", FINRA_BRD_IG_TOTALVOLUME: "TRACE IG volume ($mm/day)",
   FINRA_B144_IG_TOTALVOLUME: "TRACE IG 144A volume ($mm/day)",
   CDX_IG_5Y: "CDX IG 5Y spread (bp)", CDX_HY_PX: "CDX HY 5Y price", CDX_IG_VOL: "CDX IG volume ($mm/day)",
@@ -344,10 +390,13 @@ const SER = {DGS2: "2Y Treasury yield", DGS10: "10Y Treasury yield", DGS30: "30Y
   REG_FINREG: "Financial-regulation rules (count)"};
 const ser = id => SER[id] || id;
 const TRANSFORM = {level_z: "z-scored level", change: "change", change_z: "z-scored change"};
-const GATES = {is_significant_after_deflation: "In-sample t clears the trial-adjusted hurdle", oos_sample_size: "Enough holdout observations",
+const GATES = {is_significant_after_deflation: "In-sample t clears the trial-adjusted hurdle",
+  walk_forward_holds: "In-sample anchored walk-forward holds up",
+  oos_sample_size: "Enough holdout observations",
   oos_same_sign: "Holdout correlation has the same sign", "oos_t_above_1.5": "Holdout t above 1.5",
+  oos_net_sharpe_positive: "Positive holdout net-of-cost Sharpe",
   not_redundant: "Not a duplicate of an approved or pending signal"};
-const AGENT = {knowledge: "#0e5e66", researcher: "#3e4c8a", evaluator: "#8c6410", evaluator_is: "#8c6410", briefer: "#2f7a4e", human: "#a23b33"};
+const AGENT = {anomaly: "#6b4c9a", knowledge: "#0e5e66", researcher: "#3e4c8a", evaluator: "#8c6410", evaluator_is: "#8c6410", briefer: "#2f7a4e", human: "#a23b33"};
 
 // "PROMOTE, with conditions." -> " with conditions": the qualifier on the evaluator's verdict, if it gave one
 const condition = c => { const m = /^\s*(promote|reject)\b[\s,:;-]*([^\n.]{0,60})/i.exec(c || ""); return m && m[2] ? " " + m[2].trim() : ""; };
@@ -374,12 +423,12 @@ const gateList = o => `<ul class="gates">${Object.entries(o.gates || {}).map(([k
 let TRIALS = [], filter = "all";
 const toast = m => { const t = $("#toast"); t.textContent = m; t.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("show"), 4000); };
 
-const PAGES = {overview: "Overview", trials: "Hypotheses", signals: "Signals and markets", credit: "Credit: issuers and funds", run: "Research runs", kg: "Knowledge graph"};
+const PAGES = {overview: "Overview", trials: "Hypotheses", signals: "Signals and markets", alpha: "Alpha, RV and funding", credit: "Credit: issuers and funds", run: "Research runs", kg: "Knowledge graph"};
 function show(t) {
   document.querySelectorAll(".rail button").forEach(x => x.setAttribute("aria-selected", x.dataset.t === t));
   document.querySelectorAll("main section").forEach(s => s.hidden = s.id !== t);
   $("#pagetitle").textContent = PAGES[t];
-  ({overview, run: runs, trials, kg, signals, credit})[t]();
+  ({overview, run: runs, trials, kg, signals, alpha, credit})[t]();
 }
 document.querySelectorAll(".rail button").forEach(b => b.onclick = () => show(b.dataset.t));
 
@@ -535,7 +584,7 @@ async function poll() {
 $("#go").onclick = async () => {
   $("#go").disabled = true;
   const r = await fetch("/api/cycle", {method: "POST", headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({submissions: +$("#subs").value, docs: +$("#docs").value, offline: $("#offline").checked})});
+    body: JSON.stringify({submissions: +$("#subs").value, docs: +$("#docs").value, offline: $("#offline").checked, pod: $("#pod").checked})});
   const j = await r.json();
   if (!r.ok) { $("#runmsg").textContent = j.detail; $("#go").disabled = false; return; }
   $("#runmsg").textContent = `Started run ${j.run_id}. The trace updates as the agents work.`; watch(j.run_id); runs();
@@ -634,20 +683,71 @@ async function positioning() {
     ...p.biggest_adds_vs_benchmark.map(r => ({...r, side: "Added vs benchmark"})), ...p.biggest_cuts_vs_benchmark.map(r => ({...r, side: "Cut vs benchmark"}))];
   $("#postab").innerHTML = tbl(rows, [["side", ""], ["issuer", "Issuer"], ["active_weight_pct", "Active weight %", "num"], ["change_pct", "Quarter change, pts", "num"]]);
 }
+async function alpha() {
+  context();
+  const [fn, tm, rt, mt, rv, lv, ni] = await Promise.all([
+    get("/api/credit/funding"), get("/api/credit/hy_term"), get("/api/credit/ratings"),
+    get("/api/credit/merton"), get("/api/credit/curve_rv?fund=HYG"),
+    get("/api/credit/fundamentals?query=HY"), get("/api/credit/new_issues"),
+  ]);
+  const f = fn.funding || {}, sw = fn.sofr_swap_spreads_bp || {}, pd = fn.primary_dealer_inventory_mm || {};
+  $("#fundingfigs").innerHTML = [
+    ["SOFR overnight", f.SOFR ? `${n(f.SOFR.value, 2)}%` : "–"],
+    ["SOFR p99–p01 dispersion", f.SOFR_DISPERSION ? `${n(f.SOFR_DISPERSION.value, 1)} bp` : "–"],
+    ["10Y SOFR swap spread", sw.SOFR_SPREAD_10Y ? `${n(sw.SOFR_SPREAD_10Y.value, 1)} bp` : "–"],
+    ["30Y SOFR swap spread", sw.SOFR_SPREAD_30Y ? `${n(sw.SOFR_SPREAD_30Y.value, 1)} bp` : "–"],
+    ["Primary Dealer HY inv.", pd.PD_HY_CORP ? `$${n(pd.PD_HY_CORP.value, 0)}mm` : "–"],
+  ].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
+  $("#termtab").innerHTML = tbl(tm.ladder || [], [["fund", "ETF"], ["maturity_year", "Maturity", "num"],
+    ["bonds", "Bonds", "num"], ["weighted_ytw_pct", "YTW %", "num"], ["weighted_mod_duration", "Mod. Dur", "num"],
+    ["median_spread_bp", "Spread (bp)", "num"], ["call_risk_bonds", "Call risk", "num"]], "Ingest iBonds HY ETFs.");
+  $("#ratemeta").textContent = rt.as_of ? `As of ${rt.as_of} · ${(rt.recent_transitions || []).length} recent transitions` : "";
+  $("#ratetab").innerHTML = tbl(rt.tier_distribution || [], [["tier", "Rating tier"], ["bonds", "Bonds", "num"],
+    ["fallen_angels", "Fallen Angels", "num"]], "Run ingest --only ratings.");
+  $("#mertmeta").textContent = mt.issuers_scored ? `${mt.issuers_scored} listed issuers scored on real equity & bond YTW spreads` : "";
+  const mRows = [
+    ...(mt.bearish_merton_warnings || []).slice(0, 5).map(r => ({...r, signal: "Bearish warning"})),
+    ...(mt.bullish_credit_catchup || []).slice(0, 5).map(r => ({...r, signal: "Bullish catch-up"})),
+  ];
+  $("#merttab").innerHTML = tbl(mRows, [["signal", "Signal"], ["ticker", "Ticker"], ["name", "Issuer"],
+    ["eq_ret_20d_pct", "Eq 20d %", "num"], ["vol_ratio_20_60", "Vol 20/60", "num"],
+    ["bond_spread_bp", "Bond OAS bp", "num"], ["net_leverage", "Net Lev", "num"]], "Run ingest --only equity.");
+  $("#rvmeta").textContent = rv.bonds_screened ? `${rv.bonds_screened} non-callable HYG bonds screened (as of ${rv.as_of})` : "";
+  $("#rvtab").innerHTML = tbl((rv.cheapest_net_of_cost || []).slice(0, 8), [["issuer", "Issuer"], ["tier", "Tier"],
+    ["dur_bucket", "Dur"], ["price", "Px", "num"], ["ytw", "YTW %", "num"], ["net_edge_bp", "Net edge bp", "num"]], "No cheap bonds clearing bid-ask hurdle.");
+  $("#levtab").innerHTML = tbl((lv.highest_net_leverage || []).slice(0, 8), [["ticker", "Ticker"], ["name", "Issuer"],
+    ["filed", "Filed"], ["total_debt_bn", "Debt $bn", "num"], ["net_leverage", "Net Lev", "num"],
+    ["lev_chg", "QoQ", "num"], ["interest_coverage", "Int Cov", "num"]], "Run ingest --only fundamentals.");
+  $("#nimeta").textContent = ni.new_issues_count ? `${ni.new_issues_count} issues · ${ni.pct_144a}% 144A · $${ni.total_etf_par_mm}mm ETF par` : "";
+  $("#nitab").innerHTML = tbl((ni.issues || []).slice(0, 8), [["effective_date", "Effective"], ["issuer", "Issuer"],
+    ["coupon", "Cpn %", "num"], ["ytw", "YTW %", "num"], ["par_held_mm", "Par $mm", "num"]], "No recent new issues.");
+}
+
 async function lookup() {
   const q = $("#isq").value.trim();
   if (!q) return;
-  const r = await get(`/api/credit/issuer?query=${encodeURIComponent(q)}`);
+  const [r, vt] = await Promise.all([get(`/api/credit/issuer?query=${encodeURIComponent(q)}`), get(`/api/value-trap?query=${encodeURIComponent(q)}`)]);
   $("#isclear").hidden = false;
   if (r.note) { $("#isout").innerHTML = `<p class="muted">${esc(r.note)}</p>`; return; }
-  const i = r.issuer, link = d => `<a href="${esc(d.url)}" target="_blank" rel="noopener">${esc(d.title)}</a>`;
+  const i = r.issuer, fn = r.xbrl_fundamentals_pit || {}, link = d => `<a href="${esc(d.url)}" target="_blank" rel="noopener">${esc(d.title)}</a>`;
+  const riskCls = vt.value_trap_risk === "HIGH" ? "s-rejected" : vt.value_trap_risk === "MODERATE" ? "s-pending_approval" : "s-approved";
+  const tiersTxt = (r.etf_implied_ratings || []).map(t => `${t.tier}: ${t.bonds} bonds${t.fallen_angels ? ` (${t.fallen_angels} FA)` : ""}`).join(" · ") || "–";
+  const fnBand = fn.filed ? `<dl class="figures" style="margin:0 0 14px">
+      <div><dt>Value-trap risk</dt><dd><span class="status ${riskCls}">${esc(vt.value_trap_risk || "LOW")}</span></dd></div>
+      <div><dt>Net leverage (PIT)</dt><dd>${fn.net_leverage != null ? `${n(fn.net_leverage, 2)}x` : "–"}</dd></div>
+      <div><dt>Interest coverage</dt><dd>${fn.interest_coverage != null ? `${n(fn.interest_coverage, 2)}x` : "–"}</dd></div>
+      <div><dt>Cash / ST debt</dt><dd>${fn.cash_st_debt != null ? `${n(fn.cash_st_debt, 2)}x` : "–"}</dd></div>
+      <div><dt>SEC XBRL filed</dt><dd style="font-size:16px">${esc(fn.filed)}</dd></div>
+    </dl>` : "";
   $("#isout").innerHTML = `<h3 style="margin:0 0 4px">${esc(i.name)} <span class="muted">${esc(i.cls)}${i.ticker ? `, ${esc(i.ticker)}` : ""}</span></h3>
     <p class="muted small" style="margin:0 0 12px">${esc(i.sec_name || "No SEC-listed parent found")}${i.cik ? `, CIK ${i.cik}` : ""}${i.sic_desc ? `, ${esc(i.sic_desc)}` : ""}.
-      Issuer codes ${esc(r.issuer_codes.join(", "))}. Index weight: IG ${n(i.ig_index_pct, 3)}%, HY ${n(i.hy_index_pct, 3)}%.</p>
+      Issuer codes ${esc(r.issuer_codes.join(", "))}. Index weight: IG ${n(i.ig_index_pct, 3)}%, HY ${n(i.hy_index_pct, 3)}%. Rating tiers: ${esc(tiersTxt)}.</p>
+    ${fnBand}
+    ${vt.flags && vt.flags.length ? `<p class="small" style="margin:0 0 12px;color:var(--reject)"><b>Catalyst / trap flags:</b> ${esc(vt.flags.join(" · "))}</p>` : ""}
     <div class="cols"><div><h3>Held by</h3><table>${tbl(r.held_by, [["fund", "Fund"], ["bonds", "Bonds", "num"], ["usd_mm", "$mm", "num"], ["weight_pct", "Weight %", "num"], ["asof", "As of"], ["source", "Source"]])}</table>
       <h3 class="gap">Single-name CDS trading (DTCC)</h3>${Array.isArray(r.cds_single_name_trading) ? `<table>${tbl(r.cds_single_name_trading, [["date", "Date"], ["entity", "Name"], ["newt_mm", "New, $mm", "num"], ["trades", "Trades", "num"]])}</table>` : `<p class="muted small">${esc(r.cds_single_name_trading)}</p>`}</div>
     <div><h3>SEC 8-K filings, last year</h3><ul class="small" style="padding-left:18px">${r.filings_8k.map(d => `<li>${esc(d.date)}: ${link(d)}</li>`).join("") || "<li class='muted'>None linked</li>"}</ul>
-      <h3 class="gap">News</h3><ul class="small" style="padding-left:18px">${r.news.map(d => `<li>${esc(d.date.slice(0, 10))}: ${link(d)}</li>`).join("") || "<li class='muted'>No tagged headlines</li>"}</ul></div></div>`;
+      <h3 class="gap">Live news &amp; catalysts (Finnhub, Massive/Polygon, RSS)</h3><ul class="small" style="padding-left:18px">${r.news.map(d => `<li>${esc(d.date.slice(0, 10))} <span class="muted">[${esc(d.source || "news")}]</span>: ${link(d)}</li>`).join("") || "<li class='muted'>No tagged headlines</li>"}</ul></div></div>`;
 }
 $("#isform").onsubmit = e => { e.preventDefault(); lookup(); };
 const clearLookup = () => { $("#isq").value = ""; $("#isout").innerHTML = ""; $("#isclear").hidden = true; $("#isq").focus(); };

@@ -13,13 +13,25 @@ from .llm import LLM
 from .store import Store
 
 p = argparse.ArgumentParser(prog="agentos")
-p.add_argument("cmd", choices=["ingest", "cycle", "reevaluate", "serve", "agency"])
+p.add_argument("cmd", choices=["ingest", "cycle", "reevaluate", "serve", "agency", "schedule", "verify-audit", "migrate-pg"])
 p.add_argument("--reason", help="reevaluate: why the evaluation pipeline changed")
 p.add_argument("--offline", action="store_true", help="use data snapshots only")
+p.add_argument("--only", choices=["fred", "rates", "etf", "finra", "dtcc", "nport", "refdata", "ratings", "fundamentals", "social", "equity"],
+               help="ingest: run only one subsystem")
 p.add_argument("--submissions", type=int, default=3)
 p.add_argument("--docs", type=int, default=60)
+p.add_argument("--pod", action="store_true", help="cycle: run full 5-agent Hedge-Fund Pod (adds Anomaly agent)")
+p.add_argument("--pg-url", help="migrate-pg: target Postgres SQLAlchemy URL")
 p.add_argument("--run")
 p.add_argument("--port", type=int, default=8765)
+p.add_argument("--action", choices=["status", "write", "install", "uninstall"], default="status",
+               help="schedule: check status, write plist to data/, install or uninstall macOS launchd agent")
+p.add_argument("--cadence", choices=["sunday", "weekdays"], default="sunday",
+               help="schedule: sunday (once a week on Sunday, default) or weekdays (Mon-Fri)")
+p.add_argument("--mode", choices=["cycle", "ingest"], default="cycle",
+               help="schedule: cycle (full ingest + agent pod, default) or ingest (data only, no LLM)")
+p.add_argument("--hour", type=int, default=9)
+p.add_argument("--minute", type=int, default=0)
 a = p.parse_args()
 db = os.environ.get("AGENTOS_DB", os.path.join(os.path.dirname(__file__), "..", "data", "agentos.db"))
 
@@ -27,10 +39,70 @@ if a.cmd == "serve":
     import uvicorn
     uvicorn.run("agentos.api:app", host="127.0.0.1", port=a.port)
 elif a.cmd == "ingest":
-    print(ingest_all(Store(db), offline=a.offline))
+    s = Store(db)
+    if a.only == "fred":
+        from .data import ingest_fred
+        print({"fred_series": ingest_fred(s, offline=a.offline)})
+    elif a.only == "rates":
+        from .rates import ingest_rates
+        print({"rates": ingest_rates(s, offline=a.offline)})
+    elif a.only == "etf":
+        from .etf import ingest_etf
+        print({"etf": ingest_etf(s, offline=a.offline)})
+    elif a.only == "finra":
+        from .credit import ingest_finra
+        print({"finra": ingest_finra(s, offline=a.offline)})
+    elif a.only == "dtcc":
+        from .credit import SCHEMA, ingest_dtcc
+        s.db.executescript(SCHEMA)
+        print({"dtcc": ingest_dtcc(s, offline=a.offline)})
+    elif a.only == "nport":
+        from .credit import SCHEMA, ingest_nport
+        s.db.executescript(SCHEMA)
+        print({"nport": ingest_nport(s, offline=a.offline)})
+    elif a.only == "refdata":
+        from .refdata import ingest_refdata
+        print({"refdata": ingest_refdata(s, offline=a.offline)})
+    elif a.only == "ratings":
+        from .ratings import ingest_ratings
+        print({"ratings": ingest_ratings(s, offline=a.offline)})
+    elif a.only == "fundamentals":
+        from .fundamentals import ingest_fundamentals
+        print({"fundamentals": ingest_fundamentals(s, offline=a.offline)})
+    elif a.only == "social":
+        from .social import ingest_social
+        print({"social": ingest_social(s, offline=a.offline)})
+    elif a.only == "equity":
+        from .cross_sectional import ingest_equity_history
+        print({"equity": ingest_equity_history(s, offline=a.offline)})
+    else:
+        print(ingest_all(s, offline=a.offline))
+elif a.cmd == "verify-audit":
+    print(json.dumps(Store(db).verify_audit_chain(), indent=2))
+elif a.cmd == "migrate-pg":
+    if not a.pg_url:
+        p.error("migrate-pg needs --pg-url")
+    from .storage_pg import migrate_sqlite_to_postgres
+    print(json.dumps(migrate_sqlite_to_postgres(db, a.pg_url), indent=2))
+elif a.cmd == "schedule":
+    from . import schedule as S
+    if a.action == "status":
+        print(json.dumps(S.status(), indent=2))
+    elif a.action == "write":
+        out_p = S.ROOT / "data" / f"{S.LABEL}.plist"
+        out_p.write_bytes(S.plist_bytes(a.hour, a.minute, only=a.only, cadence=a.cadence, mode=a.mode,
+                                        submissions=a.submissions, pod=True))
+        print(json.dumps({"written": str(out_p), "cadence": a.cadence, "mode": a.mode,
+                          "cron_equivalent": S.cron_line(a.hour, a.minute, only=a.only, cadence=a.cadence,
+                                                         mode=a.mode, submissions=a.submissions, pod=True)}, indent=2))
+    elif a.action == "install":
+        print(json.dumps(S.install(a.hour, a.minute, only=a.only, cadence=a.cadence, mode=a.mode,
+                                   submissions=a.submissions, pod=True), indent=2))
+    else:
+        print(json.dumps(S.uninstall(), indent=2))
 elif a.cmd == "cycle":
     s = Store(db)
-    rid = run_cycle(s, LLM(), submissions=a.submissions, docs=a.docs, offline=a.offline)
+    rid = run_cycle(s, LLM(), submissions=a.submissions, docs=a.docs, offline=a.offline, pod=a.pod)
     r = s.q("SELECT status, usage, summary FROM runs WHERE id=?", (rid,))[0]
     print(f"run {rid}: {r['status']}\nusage {r['usage']}\n\n{r['summary'] or '(no brief)'}")
 elif a.cmd == "reevaluate":

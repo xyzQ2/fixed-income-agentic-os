@@ -15,17 +15,39 @@ from .store import now
 SNAP = Path(os.environ.get("AGENTOS_SNAPSHOTS", Path(__file__).parent.parent / "data" / "snapshots"))
 SEC_UA = os.environ.get("SEC_USER_AGENT", "fi-agentos-prototype research-contact@example.com")
 
-# Bond time series (FRED public CSV, no key). Desc doubles as the researcher's feature catalogue.
+# Bond time series (FRED public CSV or official FRED JSON API via FRED_API_KEY). Desc doubles as feature catalogue.
 FRED = {
-    "DGS1": "1Y UST yield %", "DGS5": "5Y UST yield %", "DGS2": "2Y UST yield %", "DGS10": "10Y UST yield %", "DGS30": "30Y UST yield %",
+    # Full 11-point US Treasury nominal curve
+    "DGS1MO": "1M UST yield %", "DGS3MO": "3M UST yield %", "DGS6MO": "6M UST yield %",
+    "DGS1": "1Y UST yield %", "DGS2": "2Y UST yield %", "DGS3": "3Y UST yield %",
+    "DGS5": "5Y UST yield %", "DGS7": "7Y UST yield %", "DGS10": "10Y UST yield %",
+    "DGS20": "20Y UST yield %", "DGS30": "30Y UST yield %",
+    # Curve slopes & policy
     "T10Y2Y": "10Y-2Y curve slope %", "T10Y3M": "10Y-3M curve slope %", "DFF": "Fed funds effective %",
-    "T10YIE": "10Y breakeven inflation %", "VIXCLS": "VIX equity vol index",
+    # TIPS real yields & breakeven inflation
+    "DFII5": "5Y TIPS real yield %", "DFII7": "7Y TIPS real yield %", "DFII10": "10Y TIPS real yield %",
+    "DFII20": "20Y TIPS real yield %", "DFII30": "30Y TIPS real yield %",
+    "T5YIE": "5Y breakeven inflation %", "T10YIE": "10Y breakeven inflation %",
+    "T5YIFR": "5Y5Y forward inflation expectation %",
+    # Fed liquidity & policy plumbing
+    "IORB": "Interest on reserve balances %",
+    "RRPONTSYD": "Fed ON RRP take-up USD bn (daily)",
+    "WRESBAL": "Reserve balances with Federal Reserve Banks USD mm (weekly)",
+    # Vol & credit spreads (IG + HY tiers + HY effective yield & total return)
+    "VIXCLS": "VIX equity vol index",
     "BAA10Y": "Moody's Baa corp yield minus 10Y UST % (long-history IG credit spread)",
     "AAA10Y": "Moody's Aaa corp yield minus 10Y UST %",
     "BAMLC0A0CM": "ICE BofA US IG corp OAS % (FRED keeps ~3y only)",
     "BAMLH0A0HYM2": "ICE BofA US HY OAS % (FRED keeps ~3y only)",
+    "BAMLH0A1HYBB": "ICE BofA BB US HY OAS % (FRED keeps ~3y only)",
+    "BAMLH0A2HYB": "ICE BofA Single-B US HY OAS % (FRED keeps ~3y only)",
+    "BAMLH0A3HYC": "ICE BofA CCC & Lower US HY OAS % (FRED keeps ~3y only)",
+    "BAMLH0A0HYM2EY": "ICE BofA US HY effective yield % (FRED keeps ~3y only)",
+    "BAMLHYH0A0HYM2TRIV": "ICE BofA US HY total return index value (FRED keeps ~3y only)",
     "BAMLC0A3CA": "ICE BofA single-A corp OAS % (FRED keeps ~3y only)",
     "BAMLC0A4CBBB": "ICE BofA BBB corp OAS % (FRED keeps ~3y only)",
+    "DRTSCILM": "Fed SLOOS net % banks tightening C&I loans to large/mid firms (quarterly leading HY credit indicator)",
+    "STLFSI4": "St. Louis Fed Financial Stress Index (weekly)",
     "SP500": "S&P 500 index level (equity market)", "NFCI": "Chicago Fed financial conditions index (weekly)",
     "ICSA": "initial jobless claims (weekly)", "DCOILWTICO": "WTI crude oil USD/bbl",
 }
@@ -97,14 +119,45 @@ def fetch(url, snap, offline=False, headers=None):
     raise RuntimeError(f"no data for {url} and no snapshot {path}")
 
 
+def _fetch_fred(sid, offline=False):
+    """Fetch a FRED series as CSV bytes: uses official FRED JSON API when FRED_API_KEY is set, else fredgraph.csv."""
+    snap = f"fred_{sid}.csv"
+    path = SNAP / snap
+    key = os.environ.get("FRED_API_KEY")
+    if not offline and key:
+        try:
+            url = f"https://api.stlouisfed.org/fred/series/observations?series_id={sid}&api_key={key}&file_type=json"
+            r = httpx.get(url, timeout=30, follow_redirects=True)
+            r.raise_for_status()
+            obs = r.json().get("observations", [])
+            lines = [f"observation_date,{sid}"] + [f"{o['date']},{o['value']}" for o in obs if o.get("value") not in (None, "", ".")]
+            raw = ("\n".join(lines) + "\n").encode("utf-8")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(raw)
+            return raw
+        except (httpx.HTTPError, ValueError, KeyError):
+            STALE.append(snap)
+            if path.exists():
+                return path.read_bytes()
+            raise RuntimeError(f"FRED API failed for {sid} and no snapshot {path}")
+    return fetch(f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={sid}", snap, offline)
+
+
 def ingest_fred(store, offline=False):
+    n = 0
     for sid in FRED:
-        raw = fetch(f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={sid}", f"fred_{sid}.csv", offline)
+        try:
+            raw = _fetch_fred(sid, offline)
+        except RuntimeError:
+            continue
         df = pd.read_csv(io.BytesIO(raw), na_values=".").dropna()
+        if df.empty or df.shape[1] < 2:
+            continue
         store.x("DELETE FROM series WHERE sid=?", (sid,))
         store.x("INSERT INTO series VALUES(?,?,?)", [(sid, d, float(v)) for d, v in df.iloc[:, :2].values], many=True)
         store.node(f"series:{sid}", "series", sid, desc=FRED[sid])
-    return len(FRED)
+        n += 1
+    return n
 
 
 def ingest_edgar(store, offline=False, extra_pages=3):
@@ -188,6 +241,8 @@ def ingest_all(store, offline=False):
     STALE.clear()
     seed_themes(store)
     out = {"fred_series": ingest_fred(store, offline)}
+    from .rates import ingest_rates  # imports this module; run before credit/etf so live UST curve is ready
+    out["rates"] = ingest_rates(store, offline)
     out["edgar_8k"], out["edgar_panel_start"], out["edgar_panel_issuers"] = ingest_edgar(store, offline)
     out["news"] = ingest_news(store, offline)
     from .credit import ingest_credit  # imports this module

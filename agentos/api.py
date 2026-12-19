@@ -9,25 +9,56 @@ from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import research as R
-from .agents import agency_report, live_signals, market_snapshot, run_cycle, theme_pressure
+from .agents import agency_report, build_trade_memo, live_signals, market_snapshot, run_cycle, theme_pressure, value_trap_audit
 from .llm import LLM
 from .store import Store, now
 
 DB = os.environ.get("AGENTOS_DB", str(Path(__file__).parent.parent / "data" / "agentos.db"))
-store = Store(DB)
+DB_URL = os.environ.get("AGENTOS_DB_URL")
+if DB_URL and DB_URL.startswith("postgresql"):
+    from .storage_pg import PostgresStore
+    store = PostgresStore(DB_URL)
+else:
+    store = Store(DB)
 app = FastAPI(title="Fixed-Income Agentic OS")
 # Reject requests addressed to any other host name: blocks DNS-rebinding pages from driving the local API.
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=os.environ.get("AGENTOS_ALLOWED_HOSTS", "127.0.0.1,localhost").split(","))
 
 
+def _rbac_tokens():
+    """Parse optional AGENTOS_API_TOKENS='tok1:alice:admin,tok2:bob:reviewer,tok3:carol:viewer'."""
+    raw = os.environ.get("AGENTOS_API_TOKENS", "").strip()
+    out = {}
+    for part in raw.split(","):
+        bits = [b.strip() for b in part.split(":")]
+        if len(bits) == 3 and bits[0]:
+            out[bits[0]] = {"user": bits[1], "role": bits[2].lower()}
+    return out
+
+
 @app.middleware("http")
-async def no_cross_site_writes(request, call_next):
-    """Writes must be same-site JSON. Another web page can only send text/plain, form or untyped bodies without a
-    CORS preflight (which this app never grants), so this blocks cross-site approvals and paid cycle starts."""
+async def security_middleware(request, call_next):
+    """Enforce same-site JSON writes + optional RBAC bearer token auth when AGENTOS_API_TOKENS is configured."""
     if request.method not in ("GET", "HEAD", "OPTIONS"):
         json_body = request.headers.get("content-type", "").split(";")[0].strip().lower() == "application/json"
         if not json_body or request.headers.get("sec-fetch-site") == "cross-site":
             return JSONResponse({"detail": "writes must be same-site JSON requests"}, status_code=403)
+    tokens = _rbac_tokens()
+    if tokens and request.url.path.startswith("/api/"):
+        auth = request.headers.get("authorization", "")
+        tok = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+        ident = tokens.get(tok)
+        if not ident:
+            return JSONResponse({"detail": "valid Bearer token required"}, status_code=401)
+        role = ident["role"]
+        path = request.url.path
+        if request.method != "GET":
+            if path == "/api/cycle" and role != "admin":
+                return JSONResponse({"detail": "admin role required to start research cycles"}, status_code=403)
+            if role not in ("reviewer", "admin"):
+                return JSONResponse({"detail": "reviewer or admin role required for write actions"}, status_code=403)
+        request.state.user = ident["user"]
+        request.state.role = role
     return await call_next(request)
 
 
@@ -40,6 +71,7 @@ class CycleReq(BaseModel):
     docs: int = 60
     ingest: bool = True
     offline: bool = False
+    pod: bool = False
 
 
 class Review(BaseModel):
@@ -56,7 +88,7 @@ def _start(req: CycleReq):
 
     def go():
         try:
-            run_cycle(store, LLM(), run_id, max(1, min(req.submissions, 10)), max(0, min(req.docs, 200)), req.ingest, req.offline)
+            run_cycle(store, LLM(), run_id, max(1, min(req.submissions, 10)), max(0, min(req.docs, 200)), req.ingest, req.offline, pod=req.pod)
         finally:
             cycle_lock.release()
 
@@ -125,6 +157,76 @@ def review(trial_id: int, rv: Review):
         raise HTTPException(409, f"trial is {t[0]['status']}, not pending_approval")
     store.audit("human", rv.reviewer, "review", {"trial_id": trial_id, "status": status, "note": rv.note})
     return {"trial_id": trial_id, "status": status}
+
+
+class RevokeReq(BaseModel):
+    reviewer: str = Field(max_length=120)
+    reason: str = Field(max_length=4000)
+
+
+@app.post("/api/trials/{trial_id}/revoke")
+def revoke(trial_id: int, req: RevokeReq):
+    """Revocable approval gate: moves an approved signal -> revoked with named reviewer & mandatory reason."""
+    if not req.reviewer.strip() or not req.reason.strip():
+        raise HTTPException(422, "reviewer and reason are required to revoke an approval")
+    if not store.update("UPDATE trials SET status='revoked', reviewer=? WHERE id=? AND status='approved'",
+                        (f"REVOKED by {req.reviewer.strip()} @ {now()}: {req.reason}", trial_id)):
+        t = store.q("SELECT status FROM trials WHERE id=?", (trial_id,))
+        if not t:
+            raise HTTPException(404)
+        raise HTTPException(409, f"trial is {t[0]['status']}, not approved")
+    store.audit("human", req.reviewer, "revoke", {"trial_id": trial_id, "reason": req.reason})
+    return {"trial_id": trial_id, "status": "revoked"}
+
+
+@app.get("/api/audit/verify")
+def verify_audit():
+    return store.verify_audit_chain()
+
+
+@app.get("/api/memos")
+def list_memos(status: str | None = None):
+    sql = "SELECT * FROM trade_memos" + (" WHERE status=?" if status else "") + " ORDER BY id DESC LIMIT 100"
+    rows = store.q(sql, (status,) if status else ())
+    for r in rows:
+        for k in ("legs", "entry_exit", "proof_card", "catalyst_audit"):
+            r[k] = json.loads(r[k]) if isinstance(r.get(k), str) and r[k] else r.get(k)
+    return {"memos": rows}
+
+
+class MemoBuildReq(BaseModel):
+    trial_id: int
+    catalyst_query: str | None = None
+
+
+@app.post("/api/memos")
+def create_memo(req: MemoBuildReq):
+    try:
+        return build_trade_memo(store, R.Frame(store), req.trial_id, catalyst_query=req.catalyst_query)
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+
+
+@app.post("/api/memos/{memo_id}/review")
+def review_memo(memo_id: int, rv: Review):
+    if rv.decision not in ("approve", "reject") or not rv.reviewer.strip():
+        raise HTTPException(422, "decision must be approve|reject and reviewer is required")
+    if rv.decision == "reject" and not rv.note.strip():
+        raise HTTPException(422, "a rejection needs a note")
+    status = "approved" if rv.decision == "approve" else "rejected_by_human"
+    if not store.update("UPDATE trade_memos SET status=?, reviewer=? WHERE id=? AND status='pending_approval'",
+                        (status, f"{rv.reviewer.strip()} @ {now()}: {rv.note}", memo_id)):
+        m = store.q("SELECT status FROM trade_memos WHERE id=?", (memo_id,))
+        if not m:
+            raise HTTPException(404)
+        raise HTTPException(409, f"memo is {m[0]['status']}, not pending_approval")
+    store.audit("human", rv.reviewer, "memo_review", {"memo_id": memo_id, "status": status, "note": rv.note})
+    return {"memo_id": memo_id, "status": status}
+
+
+@app.get("/api/value-trap")
+def value_trap(query: str):
+    return value_trap_audit(store, query)
 
 
 @app.get("/api/kg")

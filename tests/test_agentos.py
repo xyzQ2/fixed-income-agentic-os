@@ -393,7 +393,8 @@ def test_issuer_linking_and_news_tagging(tmp_path, monkeypatch):
              None, None, None, None, None),
             ("USIG", "2026-12-11", "00206RAA1", None, "AT&T INC", "Communications", "Fixed Income", 1e6, 1e6, 0.4,
              None, None, None, None, None)]
-    s.x("INSERT INTO etf_hold VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows, many=True)
+    s.x("INSERT INTO etf_hold(fund,asof,cusip,isin,issuer,sector,asset_class,par,value,weight,price,ytm,duration,maturity,coupon) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows, many=True)
     monkeypatch.setattr(F, "sec_tickers", lambda offline=False: {"F": (37996, "FORD MOTOR CO"), "T": (732717, "AT&T INC.")})
     assert F.figi_root({"data": [{"ticker": "F 6.1 08/19/32", "name": "FORD MOTOR CO"}]}) == ("F", "FORD MOTOR CO")
     assert F.figi_root({"warning": "No identifier found."}) == (None, None)
@@ -407,3 +408,356 @@ def test_issuer_linking_and_news_tagging(tmp_path, monkeypatch):
     assert F.tag_news(s) == 1
     assert s.q("SELECT issuer FROM docs WHERE id='news:1'")[0]["issuer"] == "issuer:37996"
     assert F.issuer_profile(s, "F")["held_by"][0]["fund"] == "USHY"
+
+
+# ----------------------------------------------------------------------------- Phase 1 data layer tests
+def test_ishares_ytw_call_risk_144a_and_bond_spread_history(tmp_path):
+    from agentos import etf as E, rates as RT
+    csv_raw = (
+        b'iShares HY\nFund Holdings as of,"Dec 17, 2026"\nInception Date,"Apr 04, 2007"\nShares Outstanding,"100,000.00"\n\n'
+        b'Name,Sector,Asset Class,Market Value,Weight (%),Notional Value,Par Value,CUSIP,ISIN,SEDOL,Price,Location,'
+        b'Exchange,Currency,Duration,YTM (%),FX Rate,Maturity,Coupon (%),Mod. Duration,Yield to Call (%),'
+        b'Yield to Worst (%),Real Duration,Real YTM (%),Market Currency,Accrual Date,Effective Date\n'
+        b'"CALLABLE CO 144A","Energy","Fixed Income","105,000.00","50.0","105,000.00","100,000.00","111111AA1","US111111AA11","-",'
+        b'"105.00","United States","-","USD","2.00","9.00","1.00","Apr 15, 2032","9.50","3.50","7.80","8.20","2.00","8.20","USD","Dec 01, 2026","Dec 05, 2026"\n'
+        b'"NONCALL CO","Energy","Fixed Income","95,000.00","50.0","95,000.00","100,000.00","222222BB2","US222222BB22","-",'
+        b'"95.00","Canada","-","USD","5.00","7.50","1.00","Jun 01, 2031","6.50","5.10","-","7.50","5.00","7.50","USD","Jan 15, 2024","Jan 15, 2024"\n'
+        b'"IMMINENT CALL CORP","Communications","Fixed Income","10,000.00","5.0","10,000.00","10,000.00","333333CC3","US333333CC33","-",'
+        b'"106.00","United States","-","USD","0.03","8.34","1.00","Nov 30, 2029","10.75","2.52","-","-5.00","0.03","-5.00","USD","Nov 12, 2024","Nov 12, 2024"\n'
+    )
+    asof, shares, hold = E.parse_ishares(csv_raw)
+    assert asof == "2026-12-17" and shares == 100000.0 and len(hold) == 3
+    assert hold[0]["ytw"] == 8.20 and hold[0]["ytc"] == 7.80 and hold[0]["mod_duration"] == 3.50
+    assert hold[0]["effective_date"] == "2026-12-05" and hold[0]["is_144a"] == 1 and hold[1]["is_144a"] == 0
+
+    s = Store(str(tmp_path / "etf_ytw.db"))
+    E.ensure_schema(s)
+    s.db.executescript(RT.SCHEMA)
+    E._store_hold(s, "HYG", asof, hold)
+    s.x("INSERT INTO ust_curve_daily VALUES(?,?,?)", [("2026-12-17", 2.0, 4.20), ("2026-12-17", 5.0, 4.50)], many=True)
+    sp = E.bond_spreads(s, "HYG")
+    assert sp["yield_basis"] == "YTW (fallback YTM)"
+    assert sp["bonds"] == 2  # duration=0.03 imminent call excluded
+    assert sp["call_risk_bonds"] == 1
+    by_c = {r["cusip"]: r for r in sp["cheapest_vs_sector"]}
+    # YTW 8.20 - UST 2Y 4.20 = 400 bp (NOT YTM 9.00 - 4.20 = 480 bp)
+    assert by_c["111111AA1"]["spread_bp"] == pytest.approx(400.0) and by_c["111111AA1"]["call_risk"] == 1
+    assert by_c["222222BB2"]["spread_bp"] == pytest.approx(300.0) and by_c["222222BB2"]["call_risk"] == 0
+    assert E.record_bond_spreads(s) == 2
+    assert len(s.q("SELECT * FROM bond_spread_hist WHERE fund='HYG'")) == 2
+    ni = E.new_issues(s, days=30)
+    assert ni["new_issues_count"] == 1 and ni["issues"][0]["cusip"] == "111111AA1" and ni["pct_144a"] == 100.0
+
+
+def test_vaneck_angl_parsers():
+    import io, openpyxl
+    from agentos import etf as E
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["Daily Holdings (%)  12/17/2026"])
+    ws.append([])
+    ws.append(["Number", "Holding Name", "Maturity", "Identifier (FIGI)", "Coupon", "Asset Class",
+               "Par Value/ Contracts", "Market Value", "Notional Value", "% of Net Assets", "Country", "Currency"])
+    ws.append([1, "Nissan Motor Co Ltd 144A", "09/17/2030", "BBG00X7YT6N5", "4.810", "Bond",
+               "100,000,000", "$90,000,000.00", " -- ", "3.92%", "Japan", "USD"])
+    buf = io.BytesIO()
+    wb.save(buf)
+    asof, hold = E.parse_vaneck_holdings(buf.getvalue())
+    assert asof == "2026-12-17" and len(hold) == 1 and hold[0]["price"] == pytest.approx(90.0) and hold[0]["is_144a"] == 1
+
+    wb2 = openpyxl.Workbook()
+    ws2 = wb2.active
+    ws2.append(["VanEck ANGL"])
+    ws2.append(["Date", "NAV", "Change", "% Change", "Last Trade", "Volume", "Premium/Discount", "% Premium/Discount"])
+    ws2.append(["12/18/2026", "26.8939", "0.07", "0.28", "26.89", "1,367,029", "0.00", "-0.01"])
+    buf2 = io.BytesIO()
+    wb2.save(buf2)
+    hist = E.parse_vaneck_hist(buf2.getvalue())
+    assert hist == [("2026-12-18", 26.8939, 26.89, -0.01)]
+
+
+def test_rates_parsers_treasury_nyfed_and_dtcc_sofr():
+    from agentos import rates as RT
+    csv_raw = b'Date,"1 Mo","2 Yr","10 Yr","30 Yr"\n12/18/2026,4.31,4.81,4.98,5.37\n'
+    rows = RT.parse_treasury_csv(csv_raw)
+    assert ("2026-12-18", 2.0, "DGS2", 4.81) in rows and ("2026-12-18", 10.0, "DGS10", 4.98) in rows
+
+    sofr_raw = json.dumps({"refRates": [{
+        "effectiveDate": "2026-12-17", "percentRate": 4.17, "volumeInBillions": 3257,
+        "percentPercentile1": 4.13, "percentPercentile99": 4.24,
+    }]}).encode()
+    parsed = RT.parse_nyfed_rates(sofr_raw, "SOFR")
+    assert parsed["SOFR"].loc["2026-12-17"] == pytest.approx(4.17)
+    assert parsed["SOFR_DISPERSION"].loc["2026-12-17"] == pytest.approx(11.0)
+
+    pd_raw = json.dumps({"pd": {"timeseries": [{"asofdate": "2026-12-10", "value": "2500"}]}}).encode()
+    assert RT.parse_nyfed_pd(pd_raw).loc["2026-12-10"] == 2500.0
+
+    dtcc = pd.DataFrame({
+        "Action type": ["NEWT"] * 5,
+        "Notional currency-Leg 1": ["USD"] * 5,
+        "UPI FISN": ["NA/Swap OIS USD"] * 5,
+        "UPI Underlier Name": ["USD-SOFR-COMPOUND"] * 5,
+        "Effective Date": ["2026-12-22", "2026-12-22", "2026-12-22", "2026-12-22", "2028-12-22"],  # last is forward-start
+        "Expiration Date": ["2036-12-22", "2036-12-22", "2036-12-22", "2036-12-22", "2038-12-22"],
+        "Fixed rate-Leg 1": ["0.0448", "0.0450", "0.0452", None, "0.0600"],
+        "Fixed rate-Leg 2": [None, None, None, "0.0450", None],
+        "Notional amount-Leg 1": ["50,000,000", "25,000,000+", "25,000,000", "10,000,000", "90,000,000"],
+    })
+    sw = RT.parse_dtcc_rates(dtcc, "2026-12-18")
+    assert len(sw) == 1 and sw[0][1] == "10Y" and sw[0][2] == pytest.approx(4.50) and sw[0][4] == 4
+
+
+def test_finra_new_datasets_144a_capped_tsy_sec():
+    d = "2026-12-11"
+    s144 = C.finra_series("S144", "corporate144AMarketSentiment", [
+        {"tradeReportDate": d, "tradeType": "high yield", "productCategory": "customer buy", "totalVolume": 200.0},
+        {"tradeReportDate": d, "tradeType": "high yield", "productCategory": "customer sell", "totalVolume": 140.0},
+    ])
+    assert s144["FINRA_S144_HY_NETCUSTBUY"][1].loc[d] == pytest.approx(60.0)
+
+    cap = C.finra_series("CAP", "corporatesAndAgenciesCappedVolume", [
+        {"tradeReportDate": d, "gradeCode": "HY", "144AFlag": "Y", "totalVolumeQuantity": 5e9,
+         "parGreaterThan25MillionQuantity": 1e9, "totalTradeCount": 120},
+    ])
+    assert cap["FINRA_CAP_HY_144A_TOTALVOL"][1].loc[d] == pytest.approx(5.0)
+    assert cap["FINRA_CAP_HY_144A_BLOCK25M"][1].loc[d] == pytest.approx(1.0)
+
+    tsy = C.finra_series("TSY", "treasuryDailyAggregates", [
+        {"tradeDate": d, "productCategory": "Nominal Coupons", "dealerCustomerVolume": 60.0, "atsInterdealerVolume": 40.0},
+        {"tradeDate": d, "productCategory": "Nominal Coupons", "dealerCustomerVolume": 20.0, "atsInterdealerVolume": 80.0},
+    ])
+    assert tsy["FINRA_TSY_NOM_D2CVOL"][1].loc[d] == pytest.approx(80.0)
+    assert tsy["FINRA_TSY_NOM_D2CSHARE"][1].loc[d] == pytest.approx(0.4)
+
+    sec = C.finra_series("SEC", "securitizedProductsCappedVolume", [
+        {"tradeReportDate": d, "productType": "ABS", "averageTransactionCount": 4200},
+    ])
+    assert sec["FINRA_SEC_ABS_AVGTRADES"][1].loc[d] == pytest.approx(4200.0)
+
+
+def test_every_feature_has_family_and_every_target_has_trade():
+    missing_fam = [f for f in R.FEATURES if f not in R.FAMILY]
+    missing_trade = [t for t in R.TARGETS if t not in A.TRADES]
+    assert not missing_fam, f"missing FAMILY entries: {missing_fam}"
+    assert not missing_trade, f"missing TRADES entries: {missing_trade}"
+
+
+def test_schedule_plist_generation():
+    import plistlib
+    from agentos import schedule as S
+    pl = plistlib.loads(S.plist_bytes(9, 0, cadence="sunday", mode="cycle"))
+    assert pl["Label"] == S.LABEL and pl["StartCalendarInterval"] == [{"Weekday": 0, "Hour": 9, "Minute": 0}]
+    assert "--pod" in pl["ProgramArguments"]
+    pl_wd = plistlib.loads(S.plist_bytes(18, 30, cadence="weekdays", mode="ingest"))
+    assert len(pl_wd["StartCalendarInterval"]) == 5 and "ingest" in pl_wd["ProgramArguments"]
+
+
+# ----------------------------------------------------------------------------- Phase 2 ratings, fundamentals & social tests
+def test_etf_ratings_fallen_angel_detection_and_nrsro_parser(tmp_path):
+    from agentos import etf as E, ratings as RT
+    s = Store(str(tmp_path / "rt.db"))
+    E.ensure_schema(s)
+    # Day 1: ACME is in LQDB (IG BBB), OTHER is in HYBB; Day 2: ACME downgraded into HYBB + FALN (Fallen Angel!)
+    rows = [
+        ("LQDB", "2026-12-16", "123456AA1", None, "ACME INC", "Industrials", "Fixed Income", 1e6, 1e6, 0.5),
+        ("HYBB", "2026-12-16", "888888DD4", None, "OTHER BB", "Energy", "Fixed Income", 1e6, 1e6, 0.5),
+        ("QLTA", "2026-12-16", "999999BB2", None, "PRIME CO", "Banking", "Fixed Income", 1e6, 1e6, 0.5),
+        ("LQDB", "2026-12-17", "777777EE5", None, "STILL BBB", "Utilities", "Fixed Income", 1e6, 1e6, 0.5),
+        ("HYBB", "2026-12-17", "123456AA1", None, "ACME INC", "Industrials", "Fixed Income", 1e6, 1e6, 0.5),
+        ("FALN", "2026-12-17", "123456AA1", None, "ACME INC", "Industrials", "Fixed Income", 1e6, 1e6, 0.5),
+        ("CLOA", "2026-12-17", "555555CC3", None, "CLO AAA TRANCHE", "Securitized", "Fixed Income", 1e6, 1e6, 0.5),
+    ]
+    s.x("INSERT INTO etf_hold(fund,asof,cusip,isin,issuer,sector,asset_class,par,value,weight) VALUES(?,?,?,?,?,?,?,?,?,?)",
+        rows, many=True)
+    res = RT.ingest_ratings(s)
+    assert res["etf_tiers"]["dates"] == 2 and res["transitions"]["transitions"] == 1
+    tr = s.q("SELECT * FROM rating_transition")[0]
+    assert tr["cusip"] == "123456AA1" and tr["prev_tier"] == "IG_BBB" and tr["new_tier"] == "HY_BB" and tr["kind"] == "fallen_angel"
+    summ = RT.rating_summary(s)
+    tiers = {r["tier"]: r["bonds"] for r in summ["tier_distribution"]}
+    assert tiers["HY_BB"] == 1 and tiers["CLO_AAA"] == 1 and summ["top_fallen_angels"][0]["cusip"] == "123456AA1"
+
+    # SEC Rule 17g-7(b) NRSRO ROCR XML parser with statutory lag enforcement
+    xml = b"""<ROCR xmlns="http://www.sec.gov/edgar/rocr"><RAN>S&amp;P</RAN>
+      <ISD><CUSIP>123456AA1</CUSIP><LEI>LEI123</LEI><OBLIGOR>ACME INC</OBLIGOR>
+        <INRD><R>BBB-</R><RAD>2022-01-10</RAD><RAC>AF</RAC><IP>true</IP></INRD>
+        <INRD><R>BB+</R><RAD>2023-06-15</RAD><RAC>DG</RAC><IP>true</IP></INRD>
+        <INRD><R>Ba2</R><RAD>2024-01-01</RAD><RAC>DG</RAC><IP>false</IP></INRD>
+      </ISD></ROCR>"""
+    nrsro_rows = RT.parse_nrsro_xml(xml)
+    assert len(nrsro_rows) == 3
+    assert nrsro_rows[0][5] == 10 and nrsro_rows[1][5] == 11  # BBB- = 10 (IG), BB+ = 11 (HY)
+    assert nrsro_rows[1][8] == "2024-06-14"  # +365d issuer-paid statutory lag
+    assert nrsro_rows[2][8] == "2025-12-31"  # +730d unsolicited statutory lag
+
+
+def test_xbrl_fundamentals_strict_pit_and_ratios(tmp_path):
+    from agentos import fundamentals as FN
+    sample = {
+        "cik": 37996,
+        "entityName": "TEST CORP",
+        "facts": {"us-gaap": {
+            "LongTermDebtNoncurrent": {"units": {"USD": [
+                {"end": "2025-12-31", "filed": "2026-02-10", "form": "10-K", "val": 800e6},
+                {"end": "2026-03-31", "filed": "2026-05-05", "form": "10-Q", "val": 900e6},
+            ]}},
+            "LongTermDebtCurrent": {"units": {"USD": [
+                {"end": "2025-12-31", "filed": "2026-02-10", "form": "10-K", "val": 200e6},
+                {"end": "2026-03-31", "filed": "2026-05-05", "form": "10-Q", "val": 200e6},
+            ]}},
+            "CashAndCashEquivalentsAtCarryingValue": {"units": {"USD": [
+                {"end": "2025-12-31", "filed": "2026-02-10", "form": "10-K", "val": 200e6},
+                {"end": "2026-03-31", "filed": "2026-05-05", "form": "10-Q", "val": 100e6},
+            ]}},
+            "OperatingIncomeLoss": {"units": {"USD": [
+                {"start": "2025-01-01", "end": "2025-12-31", "filed": "2026-02-10", "form": "10-K", "val": 160e6},
+            ]}},
+            "DepreciationDepletionAndAmortization": {"units": {"USD": [
+                {"start": "2025-01-01", "end": "2025-12-31", "filed": "2026-02-10", "form": "10-K", "val": 40e6},
+            ]}},
+            "InterestExpense": {"units": {"USD": [
+                {"start": "2025-01-01", "end": "2025-12-31", "filed": "2026-02-10", "form": "10-K", "val": 50e6},
+            ]}},
+        }},
+    }
+    rows = FN.parse_companyfacts(json.dumps(sample).encode(), 37996, ticker="TST")
+    s = Store(str(tmp_path / "fn.db"))
+    s.db.executescript(FN.SCHEMA)
+    s.x("INSERT OR REPLACE INTO issuer_fundamentals VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows, many=True)
+    # Before 2026-02-10 filing date -> strictly unavailable (no look-ahead into 2025-12-31!)
+    assert FN.fundamentals_as_of(s, 37996, as_of="2026-01-15") is None
+    # After 2026-02-10 filing: Net Debt = 1000-200 = 800, EBITDA = 200 -> Net Lev = 4.0x, Int Cov = 4.0x
+    pit1 = FN.fundamentals_as_of(s, 37996, as_of="2026-03-01")
+    assert pit1["net_leverage"] == pytest.approx(4.0) and pit1["interest_coverage"] == pytest.approx(4.0)
+    assert pit1["cash_st_debt"] == pytest.approx(1.0)
+
+
+def test_social_parsers_and_gemini_adapter(tmp_path):
+    from agentos import social as SO
+    g_rows = SO.parse_gdelt(json.dumps({"articles": [
+        {"url": "https://ex.com/1", "title": "High yield spreads widen", "seendate": "20261218T140000Z", "domain": "ex.com"}
+    ]}).encode())
+    assert len(g_rows) == 1 and g_rows[0][1] == "gdelt" and g_rows[0][6] == "2026-12-18T14:00:00"
+
+    f_rows = SO.parse_finnhub(json.dumps([
+        {"id": 99, "headline": "Ford issues bonds", "url": "https://fh.com/99", "datetime": 1766000000, "related": "F"}
+    ]).encode(), issuer_node="issuer:37996")
+    assert len(f_rows) == 1 and f_rows[0][1] == "finnhub" and f_rows[0][2] == "issuer:37996"
+
+    p_rows = SO.parse_polygon(json.dumps({"results": [
+        {"id": "p1", "title": "Ford debt upgrade", "article_url": "https://poly.io/1", "tickers": ["F"], "published_utc": "2026-12-18T15:00:00Z"}
+    ]}).encode(), ticker_map={"F": 37996})
+    assert len(p_rows) == 1 and p_rows[0][2] == "issuer:37996"
+
+    x_rows = SO.parse_x_tweets(json.dumps({
+        "data": [{"id": "12345", "text": "HYG spreads tight vs CDX", "author_id": "u1", "created_at": "2026-12-18T16:00:00Z"}],
+        "includes": {"users": [{"id": "u1", "username": "creditdesk"}]},
+    }).encode())
+    assert len(x_rows) == 1 and x_rows[0][1] == "x_social" and "@creditdesk:" in x_rows[0][3]
+
+    # Gemini provider uses OpenAI-compatible chat completions cleanly
+    def handler(req):
+        return httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "gemini ok"}}]})
+    http = httpx.Client(base_url="http://x", transport=httpx.MockTransport(handler))
+    t = LLM("gemini", model="gemini-2.5-pro", http=http).session("a", "sys", []).send(user_text="hi")
+    assert t.text == "gemini ok"
+
+
+# ----------------------------------------------------------------------------- Phase 3 & Phase 4 tests
+def test_net_of_cost_pnl_dsr_pbo_and_regime_breakdown(env):
+    _, f = env
+    spec = {"target": "DGS2", "horizon": 20, "feature": "DGS2", "transform": "change", "window": 60,
+            "direction": 1, "regime": None}
+    ev = R.evaluate(f, spec, n_trials=5, approved_specs=[])
+    assert "oos_net_sharpe_positive" in ev["gates"]
+    assert ev["is"]["net_sharpe_ann"] is not None and ev["is"]["max_drawdown_bp"] <= 0
+    assert ev["is"]["cost_drag_ann_bp"] >= 0 and ev["is"]["dsr"] is not None
+    assert 0.0 <= ev["pbo"] <= 1.0
+    assert "rising_rates_60d" in ev["is"]["regimes"]
+    # DSR falls as trial count rises
+    pnl = pd.Series([15.0, -5.0, 20.0, 10.0, -3.0, 18.0, 12.0, -4.0, 22.0, 9.0, 14.0, -2.0] * 3)
+    assert R.deflated_sharpe(pnl, 20, n_trials=1) > R.deflated_sharpe(pnl, 20, n_trials=200)
+
+
+def test_cross_sectional_merton_and_curve_rv(tmp_path):
+    from agentos import cross_sectional as CS, etf as E, ratings as RT, refdata as F
+    s = Store(str(tmp_path / "cs.db"))
+    E.ensure_schema(s)
+    s.db.executescript(CS.SCHEMA + RT.SCHEMA + F.SCHEMA)
+    # 70 days of declining equity price -> bearish Merton divergence against tight bond spread
+    dates = pd.bdate_range("2026-09-01", periods=70)
+    prices = [100.0 * (0.994 ** i) for i in range(70)]
+    s.x("INSERT INTO equity_price_hist VALUES(?,?,?,?,?)",
+        [("STRESS", str(d.date()), p, p, 1e6) for d, p in zip(dates, prices)], many=True)
+    s.x("INSERT INTO issuer_ref(cusip6,name,cls,sector,ticker,cik,ig_mv,hy_mv) VALUES('111111','STRESS CO','HY','Energy','STRESS',12345,0,5e6)")
+    # Curve RV: 6 Energy HY_BB bonds (1 cheap by +150bp, 1 callable excluded)
+    spreads = [
+        ("2026-12-17", "HYG", "111111AA1", "STRESS CO", "Energy", 98.0, 7.0, 7.0, 3.0, 3.1, 250.0, 0.0, 0, 1, "2024-01-01"),
+        ("2026-12-17", "HYG", "222222AA1", "PEER A", "Energy", 97.0, 7.1, 7.1, 3.1, 3.2, 255.0, 5.0, 0, 1, "2024-01-01"),
+        ("2026-12-17", "HYG", "333333AA1", "PEER B", "Energy", 97.0, 7.0, 7.0, 2.9, 3.0, 245.0, -5.0, 0, 1, "2024-01-01"),
+        ("2026-12-17", "HYG", "444444AA1", "PEER C", "Energy", 97.0, 7.0, 7.0, 3.0, 3.1, 250.0, 0.0, 0, 1, "2024-01-01"),
+        ("2026-12-17", "HYG", "555555AA1", "CHEAP CO", "Energy", 90.0, 8.6, 8.6, 3.0, 3.1, 410.0, 160.0, 0, 1, "2024-01-01"),
+        ("2026-12-17", "HYG", "666666AA1", "CALLABLE CO", "Energy", 105.0, 9.5, 10.5, 3.0, 3.1, 500.0, 250.0, 1, 1, "2024-01-01"),
+    ]
+    s.x("INSERT INTO bond_spread_hist VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", spreads, many=True)
+    s.x("INSERT INTO bond_rating_tier VALUES(?,?,?,?,?,?,?)",
+        [("2026-12-17", r[2], r[2][:6], r[3], "HY_BB", 0, "HYG,HYBB") for r in spreads], many=True)
+    m = CS.merton_signals(s)
+    assert m["issuers_scored"] == 1 and len(m["bearish_merton_warnings"]) == 1
+    rv = CS.curve_rv_screen(s, "HYG", tc_bp=45.0)
+    assert rv["bonds_screened"] == 5  # call_risk=1 excluded
+    assert rv["cheapest_net_of_cost"][0]["cusip"] == "555555AA1"
+    assert rv["cheapest_net_of_cost"][0]["net_edge_bp"] == pytest.approx(115.0)
+
+
+def test_phase4_value_trap_memo_audit_chain_pg_ddl_and_rbac(env, tmp_path, monkeypatch):
+    from agentos import fundamentals as FN, refdata as F, storage_pg as PG
+    s = Store(str(tmp_path / "p4.db"))
+    s.db.executescript(C.SCHEMA + FN.SCHEMA + F.SCHEMA)
+    from agentos import etf as E
+    E.ensure_schema(s)
+    # Copy series from env so R.Frame works
+    s.x("INSERT INTO series VALUES(?,?,?)", [(r["sid"], r["date"], r["value"]) for r in env[0].q("SELECT sid, date, value FROM series")], many=True)
+    # Issuer with high leverage + LME news -> HIGH value-trap risk
+    s.x("INSERT INTO issuer_ref(cusip6,name,cls,sector,ticker,cik,sec_name,ig_mv,hy_mv) VALUES('777777','TRAP CO','HY','Tech','TRAP',99901,'TRAP CORP',0,1e6)")
+    s.x("INSERT INTO issuer_fundamentals VALUES(99901,'TRAP','TRAP CORP','2026-09-30','2026-11-01',5e9,1e9,2e8,4.8e9,6e8,4e8,-1e8,8.0,1.5,0.2,-0.02)")
+    s.x("INSERT INTO docs VALUES('finnhub:1','finnhub','issuer:99901','TRAP Corp weighs distressed exchange and uptiering LME','https://x','TRAP','2026-12-18','2026-12-18',0)")
+    vt = A.value_trap_audit(s, "TRAP")
+    assert vt["value_trap_risk"] == "HIGH" and any("high_net_leverage" in x for x in vt["flags"]) and vt["catalyst_keyword_hits"]
+
+    # Build a Trade Memo & verify SHA-256 audit hash chain
+    f = R.Frame(s)
+    ev = R.evaluate(f, GOOD, n_trials=3, approved_specs=[])
+    tid = s.x("INSERT INTO trials(spec_hash,family,spec,kind,is_stats,oos_stats,status) VALUES('h1','f',?,'submitted',?,?,'pending_approval')",
+              (json.dumps(GOOD), json.dumps(ev["is"]), json.dumps(ev)))
+    memo = A.build_trade_memo(s, f, tid, catalyst_query="TRAP")
+    assert memo["status"] == "pending_approval" and memo["proof_card"]["out_of_sample"]["net_sharpe_ann"] is not None
+    s.audit("r1", "briefer", "memo", {"memo_id": memo["memo_id"]})
+    assert s.verify_audit_chain()["valid"] is True and s.verify_audit_chain()["checked"] >= 1
+
+    # Postgres/TimescaleDB/pgvector DDL generation
+    ddl = PG.full_pg_ddl(enable_timescale=True, enable_pgvector=True)
+    assert any("create_hypertable" in x for x in ddl) and any("vector(768)" in x for x in ddl) and any("WORM" in x for x in ddl)
+
+    # RBAC + Revocable approval + Memo review on FastAPI
+    monkeypatch.setenv("AGENTOS_DB", str(tmp_path / "p4.db"))
+    monkeypatch.setenv("AGENTOS_API_TOKENS", "tok_v:alice:viewer,tok_r:bob:reviewer,tok_a:carol:admin")
+    import importlib
+    from fastapi.testclient import TestClient
+    import agentos.api as api
+    importlib.reload(api)
+    c = TestClient(api.app, base_url="http://localhost")
+    assert c.get("/api/memos").status_code == 401
+    assert c.get("/api/memos", headers={"Authorization": "Bearer tok_v"}).status_code == 200
+    assert c.post(f"/api/trials/{tid}/review", json={"reviewer": "alice", "decision": "approve"},
+                  headers={"Authorization": "Bearer tok_v"}).status_code == 403
+    assert c.post(f"/api/trials/{tid}/review", json={"reviewer": "bob", "decision": "approve"},
+                  headers={"Authorization": "Bearer tok_r"}).json()["status"] == "approved"
+    # Revoke the approved signal
+    assert c.post(f"/api/trials/{tid}/revoke", json={"reviewer": "bob", "reason": "regime break"},
+                  headers={"Authorization": "Bearer tok_r"}).json()["status"] == "revoked"
+    # Review Trade Memo
+    assert c.post(f"/api/memos/{memo['memo_id']}/review", json={"reviewer": "bob", "decision": "approve"},
+                  headers={"Authorization": "Bearer tok_r"}).json()["status"] == "approved"
+    assert c.get("/api/audit/verify", headers={"Authorization": "Bearer tok_v"}).json()["valid"] is True

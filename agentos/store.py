@@ -1,5 +1,6 @@
-"""SQLite store: time series, documents, bitemporal knowledge graph, trial registry, runs, audit."""
-import json, sqlite3, threading, time
+"""SQLite store: time series, documents, bitemporal knowledge graph, trial registry, trade memos, runs,
+and a cryptographically hash-chained append-only audit log."""
+import hashlib, json, sqlite3, threading, time
 from pathlib import Path
 
 SCHEMA = """
@@ -13,19 +14,30 @@ CREATE TABLE IF NOT EXISTS edges(src TEXT, rel TEXT, dst TEXT, weight REAL, conf
 CREATE TABLE IF NOT EXISTS trials(id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT, spec_hash TEXT,
   family TEXT, spec TEXT, kind TEXT, is_stats TEXT, oos_stats TEXT, rationale TEXT, verdict TEXT,
   critique TEXT, status TEXT, reviewer TEXT, created TEXT);
+CREATE TABLE IF NOT EXISTS trade_memos(id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT, trial_id INTEGER,
+  title TEXT, legs TEXT, hedge_ratio TEXT, entry_exit TEXT, proof_card TEXT, catalyst_audit TEXT,
+  kill_criteria TEXT, status TEXT DEFAULT 'pending_approval', reviewer TEXT, created TEXT);
 CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, kind TEXT, status TEXT, started TEXT,
   finished TEXT, summary TEXT, usage TEXT);
 CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT, agent TEXT,
   kind TEXT, payload TEXT, ts TEXT);
 CREATE INDEX IF NOT EXISTS audit_run ON audit(run_id, id);
--- append-only audit enforced in the database (a file administrator can still drop these; see docs)
+CREATE TABLE IF NOT EXISTS audit_chain(audit_id INTEGER PRIMARY KEY, prev_hash TEXT, row_hash TEXT);
+-- append-only audit enforced in the database (production uses Postgres WORM + hash chain)
 CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT, 'audit is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT, 'audit is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS audit_chain_no_update BEFORE UPDATE ON audit_chain BEGIN SELECT RAISE(ABORT, 'audit_chain is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS audit_chain_no_delete BEFORE DELETE ON audit_chain BEGIN SELECT RAISE(ABORT, 'audit_chain is append-only'); END;
 """
 
 
 def now():
     return time.strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def _row_hash(prev_hash, audit_id, run_id, agent, kind, payload, ts):
+    body = f"{prev_hash}|{audit_id}|{run_id}|{agent}|{kind}|{payload}|{ts}".encode("utf-8")
+    return hashlib.sha256(body).hexdigest()
 
 
 class Store:
@@ -54,8 +66,33 @@ class Store:
             return cur.rowcount
 
     def audit(self, run_id, agent, kind, payload):
-        return self.x("INSERT INTO audit(run_id,agent,kind,payload,ts) VALUES(?,?,?,?,?)",
-                      (run_id, agent, kind, json.dumps(payload, default=str), now()))
+        payload_s = json.dumps(payload, default=str)
+        ts = now()
+        with self.lock:
+            prev = self.db.execute("SELECT row_hash FROM audit_chain ORDER BY audit_id DESC LIMIT 1").fetchone()
+            prev_h = prev["row_hash"] if prev else "GENESIS"
+            cur = self.db.execute("INSERT INTO audit(run_id,agent,kind,payload,ts) VALUES(?,?,?,?,?)",
+                                  (run_id, agent, kind, payload_s, ts))
+            aid = cur.lastrowid
+            h = _row_hash(prev_h, aid, run_id, agent, kind, payload_s, ts)
+            self.db.execute("INSERT INTO audit_chain(audit_id,prev_hash,row_hash) VALUES(?,?,?)", (aid, prev_h, h))
+            self.db.commit()
+            return aid
+
+    def verify_audit_chain(self):
+        """Verify cryptographic SHA-256 continuity across all hash-chained audit rows."""
+        rows = self.q(
+            "SELECT a.id, a.run_id, a.agent, a.kind, a.payload, a.ts, c.prev_hash, c.row_hash "
+            "FROM audit_chain c JOIN audit a ON a.id=c.audit_id ORDER BY c.audit_id")
+        prev = "GENESIS"
+        for r in rows:
+            if r["prev_hash"] != prev:
+                return {"valid": False, "checked": len(rows), "broken_at_id": r["id"], "reason": "prev_hash_mismatch"}
+            exp = _row_hash(prev, r["id"], r["run_id"], r["agent"], r["kind"], r["payload"], r["ts"])
+            if r["row_hash"] != exp:
+                return {"valid": False, "checked": len(rows), "broken_at_id": r["id"], "reason": "row_hash_mismatch"}
+            prev = r["row_hash"]
+        return {"valid": True, "checked": len(rows), "tip_hash": prev}
 
     def node(self, id, type, label, **props):
         self.x("INSERT OR REPLACE INTO nodes VALUES(?,?,?,?)", (id, type, label, json.dumps(props)))

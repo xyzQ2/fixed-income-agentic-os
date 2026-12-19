@@ -43,6 +43,8 @@ CREDIT_DESC = {
     "SNCDS_VOL": "single-name corporate CDS new-trade notional USD mm/day (SEC SBSDR via DTCC, capped; from mid-2024)",
     "CDX_CASH_BASIS": "CDX IG 5Y spread minus ICE BofA IG cash OAS, bp (synthetic vs cash basis; from mid-2024)",
     "CORR_SPX_IG_60": "60-day correlation of S&P 500 daily returns with IG OAS daily changes (equity-credit link)",
+    "HY_CCC_BB_SPREAD": "ICE BofA CCC & Lower OAS minus BB OAS % (HY quality decompression spread)",
+    "HY_IG_OAS_SPREAD": "ICE BofA US HY OAS minus IG OAS % (HY-IG credit compression/decompression)",
     "REG_FINREG": "count of Federal Register final and proposed rules from Fed, OCC, FDIC, SEC and Treasury (daily)",
 }
 COUNT_SERIES = {"REG_FINREG"}  # event counts: summed over the window, already lagged at ingest
@@ -170,6 +172,14 @@ def derive(store):
     b = pd.concat([cdx, ig * 100], axis=1, join="inner").dropna()
     if len(b):
         _put(store, "CDX_CASH_BASIS", b.iloc[:, 0] - b.iloc[:, 1])
+    ccc, bb = _series(store, "BAMLH0A3HYC"), _series(store, "BAMLH0A1HYBB")
+    cb = pd.concat([ccc, bb], axis=1, join="inner").dropna()
+    if len(cb):
+        _put(store, "HY_CCC_BB_SPREAD", cb.iloc[:, 0] - cb.iloc[:, 1])
+    hy = _series(store, "BAMLH0A0HYM2")
+    hi = pd.concat([hy, ig], axis=1, join="inner").dropna()
+    if len(hi):
+        _put(store, "HY_IG_OAS_SPREAD", hi.iloc[:, 0] - hi.iloc[:, 1])
 
 
 # ---------------------------------------------------------------- SEC N-PORT: bond-level holdings, cash, monthly flows
@@ -264,10 +274,19 @@ def ingest_nport(store, offline=False):
 
 
 # ---------------------------------------------------------------- FINRA TRACE market aggregates (needs API credentials)
-FINRA_DATASETS = {"BRD": "corporateMarketBreadth", "SNT": "corporateMarketSentiment", "B144": "corporate144AMarketBreadth"}
+FINRA_DATASETS = {
+    "BRD": "corporateMarketBreadth",
+    "SNT": "corporateMarketSentiment",
+    "B144": "corporate144AMarketBreadth",
+    "S144": "corporate144AMarketSentiment",
+    "CAP": "corporatesAndAgenciesCappedVolume",
+    "TSY": "treasuryDailyAggregates",
+    "SEC": "securitizedProductsCappedVolume",
+}
 # Category words -> sid tags. Anything else (church bonds, converts, ELNs) is dropped.
 FINRA_ABBR = {"investment grade": "IG", "high yield": "HY", "all securities": "ALL", "customer buy": "CBUY",
               "customer sell": "CSELL", "inter-dealer": "IDLR", "affiliate buy": "ABUY", "affiliate sell": "ASELL"}
+TSY_ABBR = {"Bills": "BILLS", "Nominal Coupons": "NOM", "TIPS": "TIPS", "FRNs": "FRN"}
 FINRA_FEATURES = SNAP / "finra_features.json"  # written at ingest; research.py reads it to whitelist the series
 
 
@@ -284,13 +303,49 @@ def _finra_token():
 
 
 def finra_series(ab, ds, rows):
-    """FINRA rows -> {sid: (desc, daily Series)}. Each numeric field per IG/HY/all category, plus derived net customer
-    buying (SNT) and advances minus declines (breadth)."""
+    """FINRA rows -> {sid: (desc, daily/periodic Series)}. Handles breadth, sentiment (incl. 144A),
+    corporate/agency capped block volume, Treasury daily aggregates, and securitized capped volume."""
     df = pd.DataFrame(rows)
     out = {}
     if df.empty:
         return out
     date = next(c for c in df.columns if "date" in c.lower())
+    if ab == "CAP":
+        for (grade, f144), g in df.groupby(["gradeCode", "144AFlag"]):
+            if grade not in ("IG", "HY", "AGCY"):
+                continue
+            tag = f"{grade}_{'144A' if f144 == 'Y' else 'REG'}"
+            g = g.groupby(date).sum(numeric_only=True).sort_index()
+            if "totalVolumeQuantity" in g:
+                out[f"FINRA_CAP_{tag}_TOTALVOL"] = (f"FINRA TRACE capped total volume ({grade}, 144A={f144}), USD bn",
+                                                    (pd.to_numeric(g["totalVolumeQuantity"], errors="coerce") / 1e9).dropna())
+            if "parGreaterThan25MillionQuantity" in g:
+                out[f"FINRA_CAP_{tag}_BLOCK25M"] = (f"FINRA TRACE >$25M block par volume ({grade}, 144A={f144}), USD bn",
+                                                    (pd.to_numeric(g["parGreaterThan25MillionQuantity"], errors="coerce") / 1e9).dropna())
+            if "totalTradeCount" in g:
+                out[f"FINRA_CAP_{tag}_TRADES"] = (f"FINRA TRACE capped trade count ({grade}, 144A={f144})",
+                                                  pd.to_numeric(g["totalTradeCount"], errors="coerce").dropna())
+        return out
+    if ab == "TSY":
+        for cat, g in df.groupby("productCategory"):
+            tag = TSY_ABBR.get(cat)
+            if not tag:
+                continue
+            g = g.groupby(date)[["dealerCustomerVolume", "atsInterdealerVolume"]].sum(min_count=1).sort_index()
+            d2c = pd.to_numeric(g["dealerCustomerVolume"], errors="coerce").dropna()
+            idlr = pd.to_numeric(g["atsInterdealerVolume"], errors="coerce").dropna()
+            out[f"FINRA_TSY_{tag}_D2CVOL"] = (f"FINRA TRACE Treasury dealer-to-customer volume ({cat}), USD bn, daily", d2c)
+            out[f"FINRA_TSY_{tag}_IDLRVOL"] = (f"FINRA TRACE Treasury ATS/interdealer volume ({cat}), USD bn, daily", idlr)
+            tot = (d2c + idlr).replace(0, float("nan"))
+            out[f"FINRA_TSY_{tag}_D2CSHARE"] = (f"FINRA TRACE Treasury D2C share of total volume ({cat}), daily", (d2c / tot).dropna())
+        return out
+    if ab == "SEC":
+        for ptype, g in df.groupby("productType"):
+            if ptype not in ("ABS", "MBS", "TBA"):
+                continue
+            s = pd.to_numeric(g.groupby(date)["averageTransactionCount"].sum(min_count=1), errors="coerce").sort_index().dropna()
+            out[f"FINRA_SEC_{ptype}_AVGTRADES"] = (f"FINRA TRACE securitized capped average transaction count ({ptype})", s)
+        return out
     cats = [c for c in df.columns if c != date and df[c].dtype == object]
     nums = [c for c in df.columns if c != date and c not in cats]
     for key, g in df.groupby(cats) if cats else [((), df)]:
@@ -305,18 +360,19 @@ def finra_series(ab, ds, rows):
         if {"advances", "declines"} <= set(nums):
             out[f"FINRA_{ab}_{tag}_ADVMINUSDEC"] = (f"FINRA TRACE {ds}: advances minus declines ({label}), daily",
                                                     (g["advances"] - g["declines"]).astype(float))
-    if ab == "SNT":  # dealer-customer flow: customer buy minus customer sell volume, USD mm
+    if ab in ("SNT", "S144"):  # dealer-customer flow: customer buy minus customer sell volume, USD mm
         for t in ("IG", "HY", "ALL"):
-            b, s = out.get(f"FINRA_SNT_{t}_CBUY_TOTALVOLUME"), out.get(f"FINRA_SNT_{t}_CSELL_TOTALVOLUME")
+            b, s = out.get(f"FINRA_{ab}_{t}_CBUY_TOTALVOLUME"), out.get(f"FINRA_{ab}_{t}_CSELL_TOTALVOLUME")
             if b and s:
-                out[f"FINRA_SNT_{t}_NETCUSTBUY"] = (f"FINRA TRACE customer buy minus sell volume ({t}), USD mm, daily",
-                                                    (b[1] - s[1]).dropna())
+                out[f"FINRA_{ab}_{t}_NETCUSTBUY"] = (
+                    f"FINRA TRACE {'144A ' if ab == 'S144' else ''}customer buy minus sell volume ({t}), USD mm, daily",
+                    (b[1] - s[1]).dropna())
     return out
 
 
 def ingest_finra(store, offline=False):
-    """FINRA TRACE corporate aggregates (public API, needs credentials) -> daily series; whitelisted via
-    FINRA_FEATURES. Token never touches disk: only data responses are snapshotted."""
+    """FINRA TRACE corporate/144A/Treasury/securitized aggregates (public API, needs credentials) -> daily series;
+    whitelisted via FINRA_FEATURES. Token never touches disk: only data responses are snapshotted."""
     token = None if offline else _finra_token()
     if token is None and not FINRA_FEATURES.exists():
         return "skipped: set FINRA_CLIENT_ID and FINRA_CLIENT_SECRET in .env"
@@ -325,8 +381,11 @@ def ingest_finra(store, offline=False):
     for ab, ds in FINRA_DATASETS.items():
         rows, off = [], 0
         while True:
-            raw = fetch(f"https://api.finra.org/data/group/fixedIncomeMarket/name/{ds}?limit=5000&offset={off}",
-                        f"finra/{ds}_{off}.json", offline or not token, hdr)
+            try:
+                raw = fetch(f"https://api.finra.org/data/group/fixedIncomeMarket/name/{ds}?limit=5000&offset={off}",
+                            f"finra/{ds}_{off}.json", offline or not token, hdr)
+            except RuntimeError:
+                break
             page = json.loads(raw or b"[]")
             rows += page
             if len(page) < 5000:
@@ -388,6 +447,26 @@ def ingest_credit(store, offline=False):
         out["refdata"] = ingest_refdata(store, offline)
     except (RuntimeError, httpx.HTTPError, ValueError, KeyError) as e:  # reference links are context, not features
         out["refdata"] = f"failed: {e}"
+    from .ratings import ingest_ratings
+    try:
+        out["ratings"] = ingest_ratings(store, offline)
+    except (RuntimeError, ValueError, KeyError) as e:
+        out["ratings"] = f"failed: {e}"
+    from .fundamentals import ingest_fundamentals
+    try:
+        out["fundamentals"] = ingest_fundamentals(store, offline)
+    except (RuntimeError, httpx.HTTPError, ValueError, KeyError) as e:
+        out["fundamentals"] = f"failed: {e}"
+    from .social import ingest_social
+    try:
+        out["social"] = ingest_social(store, offline)
+    except (RuntimeError, httpx.HTTPError, ValueError, KeyError) as e:
+        out["social"] = f"failed: {e}"
+    from .cross_sectional import ingest_equity_history
+    try:
+        out["equity_hist"] = ingest_equity_history(store, offline)
+    except (RuntimeError, ValueError, KeyError) as e:
+        out["equity_hist"] = f"failed: {e}"
     derive(store)
     return out
 
@@ -486,13 +565,31 @@ def bond_moves(store, fund="USIG", top=10):
 
 
 def credit_intel(store, section, fund=None, query=None):
-    from . import etf, refdata
+    from . import cross_sectional as CS, etf, fundamentals, rates, ratings, refdata, social
     if section == "etf_flows":
         return etf.etf_flows(store)
     if section == "etf_activity":
         return etf.etf_activity(store)
     if section == "bond_spreads":
         return etf.bond_spreads(store, fund or "USIG")
+    if section == "new_issues":
+        return etf.new_issues(store, fund=fund)
+    if section == "hy_term":
+        return etf.hy_term_structure(store)
+    if section == "funding":
+        return rates.funding_and_curve(store)
+    if section == "ratings":
+        return ratings.rating_summary(store)
+    if section == "fundamentals":
+        return fundamentals.leverage_screen(store, cls=query)
+    if section == "social":
+        return social.social_feed(store, query=query)
+    if section == "merton":
+        return CS.merton_signals(store)
+    if section == "curve_rv":
+        return CS.curve_rv_screen(store, fund=fund or "HYG")
+    if section == "alpha_radar":
+        return CS.alpha_radar(store, fund=fund or "HYG")
     if section == "cds":
         return cds_activity(store)
     if section == "flows":
@@ -505,4 +602,6 @@ def credit_intel(store, section, fund=None, query=None):
         return refdata.issuers(store, query.upper() if query and query.upper() in ("IG", "HY") else None)
     if section == "issuer":
         return refdata.issuer_profile(store, query or fund)
-    raise ValueError("section must be cds, flows, positioning, bonds, etf_flows, etf_activity, bond_spreads, issuers or issuer")
+    raise ValueError("section must be cds, flows, positioning, bonds, etf_flows, etf_activity, bond_spreads, "
+                     "new_issues, hy_term, funding, ratings, fundamentals, social, merton, curve_rv, alpha_radar, "
+                     "issuers or issuer")

@@ -2,46 +2,46 @@
   "schema_version": 1,
   "diagram_type": "architecture",
   "meta": {
-    "title": "Fixed-Income Agentic OS — prototype architecture",
+    "title": "Fixed-Income Agentic OS — institutional research architecture",
     "quality_profile": "showcase",
     "locale": "en",
     "viewBox": [1240, 660],
     "views": [
-      { "id": "knowledge", "label": "Knowledge layer", "focus": ["sources", "ingest", "store", "knowledge"], "note": "Public data and typed events land in a point-in-time, bitemporal store." },
-      { "id": "research", "label": "Autonomous research loop", "focus": ["store", "researcher", "evaluator", "engine", "llm"], "note": "Researcher proposes DSL specs, explores in-sample, and submits; the evaluator alone sees the holdout." },
-      { "id": "governance", "label": "Human gate and delivery", "focus": ["briefer", "api", "human", "store"], "note": "Nothing reaches a PM as approved without a named human reviewer." }
+      { "id": "knowledge", "label": "Data, ratings & catalyst layer", "focus": ["sources", "ingest", "store", "knowledge"], "note": "43 FRED series, NY Fed SOFR/dealers, DTCC credits & swaps, FINRA TRACE, 36 ETFs (YTW), SEC XBRL and live news/X land in a PIT, bitemporal store." },
+      { "id": "research", "label": "Net-of-cost research & alpha loop", "focus": ["store", "researcher", "evaluator", "engine", "llm"], "note": "Researcher tests RV and excess-return specs in-sample; evaluator alone sees holdout with net-of-cost Sharpe, DSR, CSCV PBO and Merton/curve RV." },
+      { "id": "governance", "label": "Trade memos, RBAC & human gate", "focus": ["briefer", "api", "human", "store"], "note": "Structured Trade Memos with Walk-Forward Proof Cards and value-trap audits require RBAC-authenticated human sign-off and support revocation." }
     ]
   },
   "components": [
-    { "id": "sources", "type": "external", "label": "Public sources", "sublabel": "FRED · SEC EDGAR · News RSS", "pos": [30, 290], "size": [170, 64] },
-    { "id": "ingest", "type": "backend", "label": "Ingestion", "sublabel": "disk snapshots, PIT lag", "pos": [270, 290], "size": [160, 64] },
-    { "id": "store", "type": "database", "label": "Store (SQLite)", "sublabel": "series · docs · bitemporal KG", "pos": [500, 290], "size": [180, 64], "tag": "trial registry + audit" },
-    { "id": "knowledge", "type": "backend", "label": "Knowledge agent", "sublabel": "news → typed credit events", "pos": [790, 70], "size": [190, 60] },
-    { "id": "researcher", "type": "backend", "label": "Research agent", "sublabel": "hypothesis DSL, IS only", "pos": [790, 220], "size": [190, 60] },
-    { "id": "evaluator", "type": "security", "label": "Evaluator agent", "sublabel": "holdout + critique, veto", "pos": [790, 370], "size": [190, 60] },
-    { "id": "briefer", "type": "backend", "label": "Briefing agent", "sublabel": "PM signal brief", "pos": [790, 520], "size": [190, 60] },
-    { "id": "llm", "type": "cloud", "label": "LLM adapter", "sublabel": "Claude · Bedrock · on-prem", "pos": [1040, 140], "size": [180, 64] },
-    { "id": "engine", "type": "backend", "label": "Research engine", "sublabel": "backtest · deflation · allocator", "pos": [1040, 370], "size": [180, 64] },
-    { "id": "api", "type": "frontend", "label": "FastAPI + web UI", "sublabel": "trace · registry · KG · signals", "pos": [500, 520], "size": [180, 60] },
-    { "id": "human", "type": "external", "label": "PM / model risk", "sublabel": "named approver", "pos": [270, 520], "size": [160, 60] }
+    { "id": "sources", "type": "external", "label": "Public & desk data", "sublabel": "FRED · NY Fed · DTCC · TRACE", "pos": [30, 290], "size": [170, 64] },
+    { "id": "ingest", "type": "backend", "label": "Ingestion & ratings", "sublabel": "PIT lag · YTW · 17g-7 · XBRL", "pos": [270, 290], "size": [160, 64] },
+    { "id": "store", "type": "database", "label": "SQLite / Postgres", "sublabel": "Timescale · pgvector · KG", "pos": [500, 290], "size": [180, 64], "tag": "hash-chained WORM audit" },
+    { "id": "knowledge", "type": "backend", "label": "Anomaly & Catalyst", "sublabel": "SOFR · Fallen Angels · LME traps", "pos": [790, 70], "size": [190, 60] },
+    { "id": "researcher", "type": "backend", "label": "Quant Alpha Researcher", "sublabel": "RV & excess-return DSL · IS only", "pos": [790, 220], "size": [190, 60] },
+    { "id": "evaluator", "type": "security", "label": "Model-Risk Evaluator", "sublabel": "OOS · net Sharpe · DSR · PBO", "pos": [790, 370], "size": [190, 60] },
+    { "id": "briefer", "type": "backend", "label": "Trade Structuring & Brief", "sublabel": "Trade Memos · Proof Cards", "pos": [790, 520], "size": [190, 60] },
+    { "id": "llm", "type": "cloud", "label": "LLM adapter", "sublabel": "Gemini · Claude · Bedrock · vLLM", "pos": [1040, 140], "size": [180, 64] },
+    { "id": "engine", "type": "backend", "label": "Quant & RV engine", "sublabel": "net-of-cost · DSR · PBO · Merton", "pos": [1040, 370], "size": [180, 64] },
+    { "id": "api", "type": "frontend", "label": "FastAPI + RBAC UI", "sublabel": "memos · alpha radar · KG · gate", "pos": [500, 520], "size": [180, 60] },
+    { "id": "human", "type": "external", "label": "PM / model risk", "sublabel": "RBAC approve · revoke", "pos": [270, 520], "size": [160, 60] }
   ],
   "boundaries": [
-    { "kind": "security-group", "label": "Agent kernel: tool loop · caps · full audit · no trading tools", "wraps": ["knowledge", "researcher", "evaluator", "briefer"] }
+    { "kind": "security-group", "label": "5-Agent Pod kernel: tool loop · caps · hash-chained audit · no trading tools", "wraps": ["knowledge", "researcher", "evaluator", "briefer"] }
   ],
   "connections": [
     { "id": "pull", "from": "sources", "to": "ingest", "label": "pull", "variant": "emphasis" },
     { "id": "load", "from": "ingest", "to": "store", "label": "load", "variant": "emphasis" },
-    { "id": "events", "from": "knowledge", "to": "store", "label": "typed events", "fromSide": "left", "toSide": "top" },
+    { "id": "events", "from": "knowledge", "to": "store", "label": "events + traps", "fromSide": "left", "toSide": "top" },
     { "id": "registry", "from": "researcher", "to": "store", "label": "trials", "fromSide": "left", "toSide": "right" },
     { "id": "submit", "from": "researcher", "to": "evaluator", "label": "submit spec", "variant": "emphasis", "labelAt": [885, 325] },
     { "id": "model", "from": "researcher", "to": "llm", "label": "model calls" },
     { "id": "holdout", "from": "evaluator", "to": "engine", "label": "OOS once", "variant": "security" },
-    { "id": "brief", "from": "briefer", "to": "api", "label": "brief" },
-    { "id": "approve", "from": "human", "to": "api", "label": "approve", "variant": "security" }
+    { "id": "brief", "from": "briefer", "to": "api", "label": "memos + brief" },
+    { "id": "approve", "from": "human", "to": "api", "label": "approve / revoke", "variant": "security" }
   ],
   "cards": [
-    { "dot": "cyan", "title": "Three capabilities", "items": ["Predictive signals from bond series + 8-K events", "Knowledge graph of issuers, themes, events", "Autonomous hypothesis research loop"] },
-    { "dot": "rose", "title": "Controls", "items": ["Declarative DSL, never LLM-written code", "Holdout seen only by evaluator; trial-count deflation", "Human approval before any signal is 'approved'"] },
-    { "dot": "emerald", "title": "Model-agnostic", "items": ["Same kernel on Claude API, Bedrock, Vertex, Foundry or on-prem", "Record/replay cassettes for model-risk review"] }
+    { "dot": "cyan", "title": "Four institutional pillars", "items": ["295+ PIT macro, rates, SOFR swap, TRACE & HY excess-return series", "36 daily ETFs (YTW spreads, CLO/CMBS), rating tiers & PIT SEC XBRL", "Net-of-cost RV backtests (DSR, CSCV PBO) + Merton & curve RV"] },
+    { "dot": "rose", "title": "Model-risk controls", "items": ["Declarative DSL, never LLM-written code; strict holdout isolation", "SHA-256 hash-chained WORM audit log + Postgres/TimescaleDB ready", "RBAC API auth, revocable PM approvals & weekly Sunday scheduling"] },
+    { "dot": "emerald", "title": "Model-agnostic 5-agent pod", "items": ["Native Google Gemini, Claude API, Bedrock, Vertex, Foundry or on-prem", "Record/replay cassettes for deterministic model-risk review"] }
   ]
 }

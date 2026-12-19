@@ -29,6 +29,14 @@ TRADES = {
     "BAA10Y": ("Baa corporates vs 10Y UST", "underweight credit", "overweight credit"),
     "AAA10Y": ("Aaa corporates vs 10Y UST", "underweight credit", "overweight credit"),
     "BAMLH0A0HYM2": ("HY cash credit (HY OAS)", "underweight HY spread", "overweight HY spread"),
+    "BAMLH0A1HYBB": ("BB-rated HY credit (HYBB vs UST)", "underweight BB spread", "overweight BB spread"),
+    "BAMLH0A2HYB": ("Single-B HY credit", "underweight Single-B spread", "overweight Single-B spread"),
+    "BAMLH0A3HYC": ("CCC & Lower HY credit", "underweight CCC spread", "overweight CCC spread"),
+    "HY_CCC_BB_SPREAD": ("CCC vs BB HY quality spread", "up-in-quality (long BB / short CCC)", "down-in-quality (long CCC / short BB)"),
+    "HY_IG_OAS_SPREAD": ("HY vs IG spread (HYG vs LQD duration-hedged)", "up-in-quality (long IG / short HY)", "compression (long HY / short IG)"),
+    "SOFR_SPREAD_10Y": ("10Y USD SOFR swap spread", "wideners (pay 10Y swap / long 10Y UST)", "tighteners (receive 10Y swap / short 10Y UST)"),
+    "ETF_HY_XS_UST": ("Duration-hedged HY excess return (HYG vs IEF/SHY)", "long HY excess return", "short HY excess return"),
+    "ETF_IG_XS_UST": ("Duration-hedged IG excess return (LQD vs IEF/TLT)", "long IG excess return", "short IG excess return"),
     "DGS2": ("2Y UST", "short duration", "long duration"), "DGS10": ("10Y UST", "short duration", "long duration"),
     "DGS30": ("30Y UST", "short duration", "long duration"), "T10Y2Y": ("UST 2s10s", "steepener", "flattener"),
 }
@@ -47,11 +55,12 @@ def knowledge_agent(store, run_id, max_docs):
         limit = max(1, min(int(limit), 40, max_docs - seen["n"]))
         if seen["n"] >= max_docs:
             return {"documents": [], "note": "document budget for this cycle reached; finish"}
-        docs = store.q("SELECT id, title, valid_time FROM docs WHERE source='news' AND processed=0 "
+        docs = store.q("SELECT id, source, title, valid_time FROM docs "
+                       "WHERE source IN ('news','gdelt','finnhub','polygon','x_social') AND processed=0 "
                        "ORDER BY valid_time DESC LIMIT ?", (limit,))
         seen["n"] += len(docs)
         return {"documents": docs, "remaining_unprocessed": store.q(
-            "SELECT count(*) n FROM docs WHERE source='news' AND processed=0")[0]["n"] - len(docs)}
+            "SELECT count(*) n FROM docs WHERE source IN ('news','gdelt','finnhub','polygon','x_social') AND processed=0")[0]["n"] - len(docs)}
 
     def list_entities():
         return {"issuers": store.q("SELECT id, label FROM nodes WHERE type='issuer'"), "themes": list(THEMES),
@@ -275,13 +284,24 @@ def credit_tool(store):
                 "bonds = bond-level evaluated price changes between the last two N-PORT periods; "
                 "etf_flows = daily ETF creations/redemptions (1d/5d/20d, USD mm) from issuer websites; "
                 "etf_activity = issuers ETFs net bought/sold (change in par between daily holdings files); "
-                "bond_spreads = per-bond spread over the Treasury curve and cheap/rich vs sector median (iShares daily); "
+                "bond_spreads = per-bond YTW spread over the full Treasury curve, call-risk flags and cheap/rich vs sector median (iShares daily); "
+                "new_issues = recent primary supply (bonds by iShares Effective Date, with 144A flag); "
+                "hy_term = HY spread & YTW term structure across iBonds HY maturity ladder (IBHG-IBHL); "
+                "funding = NY Fed SOFR repo dispersion, Primary Dealer HY/IG/UST inventory, and DTCC SOFR OIS swap curve & spreads; "
+                "ratings = daily ETF-implied rating tiers (AAA-A, BBB, BB, B/CCC, Fallen Angels, CLO) and rating transitions; "
+                "fundamentals = SEC EDGAR XBRL PIT credit screen (net leverage, interest coverage, leverage deterioration; query IG or HY); "
+                "social = live PIT news & X/social catalyst feed across Finnhub, Massive/Polygon, GDELT and X (optional query filter); "
+                "merton = equity-to-credit Merton lead-lag divergence screen on real equity & bond YTW spreads; "
+                "curve_rv = cheap/rich bond YTW spread RV vs (sector, rating_tier, duration) net of realistic bid-ask; "
+                "alpha_radar = unified cross-sectional alpha radar (Merton, curve RV, forced flows, fundamental deterioration); "
                 "issuers = largest issuers held, with equity ticker, SEC CIK, industry and index weights (query IG or HY); "
-                "issuer = one issuer's funds, 8-K filings, news and CDS trading (query = ticker, CUSIP or name).",
+                "issuer = one issuer's funds, rating tiers, PIT XBRL fundamentals, 8-K filings, news/social and CDS trading (query = ticker, CUSIP or name).",
                 obj({"section": {"type": "string", "enum": ["cds", "flows", "positioning", "bonds", "etf_flows", "etf_activity",
-                                                            "bond_spreads", "issuers", "issuer"]},
+                                                            "bond_spreads", "new_issues", "hy_term", "funding",
+                                                            "ratings", "fundamentals", "social", "merton", "curve_rv",
+                                                            "alpha_radar", "issuers", "issuer"]},
                      "fund": {"type": "string", "description": "optional fund ticker. IG: USIG, LQD, IGIB, IGSB, VCIT, PIGIX, VFIDX. "
-                              "HY: USHY, HYG, JNK, SJNK, SHYG, VWEHX, PHIYX, PRHYX, AHITX, OHYFX, FAGIX, SPHIX, LHYAX, MWHYX"},
+                              "HY: USHY, HYG, HYBB, HYDB, HYGH, FALN, ANGL, JNK, SJNK, SRLN, SHYG, IBHG-IBHL, VWEHX, PHIYX, PRHYX"},
                      "query": {"type": "string", "description": "issuers: IG or HY; issuer: ticker, CUSIP or name"}}),
                 lambda section, fund=None, query=None: credit_intel(store, section, fund, query))
 
@@ -329,8 +349,9 @@ def live_signals(store, frame):
 
 
 # FINRA yields ~100 series; the snapshot shows these, the rest stay research features.
-FINRA_HEADLINE = {"FINRA_SNT_IG_NETCUSTBUY", "FINRA_SNT_HY_NETCUSTBUY", "FINRA_BRD_IG_ADVMINUSDEC",
-                  "FINRA_BRD_IG_TOTALVOLUME", "FINRA_B144_IG_TOTALVOLUME"}
+FINRA_HEADLINE = {"FINRA_SNT_IG_NETCUSTBUY", "FINRA_SNT_HY_NETCUSTBUY", "FINRA_S144_HY_NETCUSTBUY",
+                  "FINRA_BRD_IG_ADVMINUSDEC", "FINRA_BRD_IG_TOTALVOLUME", "FINRA_B144_IG_TOTALVOLUME",
+                  "FINRA_TSY_NOM_D2CSHARE"}
 
 
 def market_snapshot(frame):
@@ -348,6 +369,145 @@ def market_snapshot(frame):
     return out
 
 
+# ----------------------------------------------------------------------------- Phase 4: Value-Trap Audit, Trade Memos & Anomaly Agent
+VALUE_TRAP_KEYWORDS = (
+    "uptier", "liability management", "lme", "drop-down", "dropdown", "covenant breach",
+    "default", "bankruptcy", "chapter 11", "restructuring", "distressed exchange",
+    "going concern", "lbo", "leveraged buyout", "downgrade", "sec investigation", "litigation",
+)
+
+
+def value_trap_audit(store, query):
+    """Deterministic catalyst & value-trap audit for an issuer (ticker, CUSIP or name): checks 8-K distress items,
+    PIT XBRL leverage/coverage thresholds, and live Finnhub/Polygon/GDELT/X news for LME/covenant/default red flags."""
+    from . import refdata, social
+    prof = refdata.issuer_profile(store, query)
+    if "note" in prof:
+        return prof
+    flags = []
+    fn = prof.get("xbrl_fundamentals_pit") or {}
+    if fn.get("net_leverage") is not None and fn["net_leverage"] >= 6.0:
+        flags.append(f"high_net_leverage ({fn['net_leverage']}x)")
+    if fn.get("leverage_chg_qoq") is not None and fn["leverage_chg_qoq"] >= 1.0:
+        flags.append(f"leverage_spike (+{fn['leverage_chg_qoq']}x QoQ)")
+    if fn.get("interest_coverage") is not None and fn["interest_coverage"] < 2.0:
+        flags.append(f"weak_interest_coverage ({fn['interest_coverage']}x)")
+    if fn.get("cash_st_debt") is not None and fn["cash_st_debt"] < 0.5:
+        flags.append(f"tight_liquidity (cash/ST-debt={fn['cash_st_debt']}x)")
+    distress_8k = [f for f in prof.get("filings_8k") or [] if any(k in (f.get("title") or "").lower()
+                   for k in ("distress", "restructuring", "impairment", "exec_departure"))]
+    if distress_8k:
+        flags.append(f"recent_8k_distress ({len(distress_8k)} filings)")
+    # Scan tagged news + live social feed for LME/covenant/default keywords
+    issuer_news = list(prof.get("news") or [])
+    q_name = prof["issuer"].get("ticker") or prof["issuer"].get("name") or query
+    extra_soc = social.social_feed(store, query=q_name, days=14, limit=15).get("items") or []
+    seen_t, hits = set(), []
+    for item in issuer_news + extra_soc:
+        t = item.get("title") or ""
+        if t in seen_t:
+            continue
+        seen_t.add(t)
+        tl = t.lower()
+        matched = [kw for kw in VALUE_TRAP_KEYWORDS if kw in tl]
+        if matched:
+            hits.append({"date": item.get("date") or item.get("valid_time"), "source": item.get("source"),
+                         "title": t, "keywords": matched})
+    if hits:
+        flags.append(f"catalyst_red_flags ({len(hits)} articles/posts)")
+    risk = "HIGH" if len(flags) >= 2 or any("catalyst_red_flags" in f or "8k_distress" in f for f in flags) else ("MODERATE" if flags else "LOW")
+    return {
+        "issuer": prof["issuer"],
+        "value_trap_risk": risk,
+        "flags": flags,
+        "xbrl_fundamentals_pit": fn,
+        "etf_implied_ratings": prof.get("etf_implied_ratings"),
+        "distress_8k_filings": distress_8k[:5],
+        "catalyst_keyword_hits": hits[:8],
+        "pit_note": "live catalyst & value-trap context only; never fed into historical backtests",
+    }
+
+
+def build_trade_memo(store, frame, trial_id, run_id="manual", catalyst_query=None):
+    """Build and persist a structured PM-ready Trade Memo with Walk-Forward Proof Card for a submitted/approved trial."""
+    rows = store.q("SELECT * FROM trials WHERE id=?", (int(trial_id),))
+    if not rows:
+        raise ValueError(f"trial {trial_id} not found")
+    tr = rows[0]
+    spec = json.loads(tr["spec"])
+    ev = json.loads(tr["oos_stats"] or "{}")
+    is_, oos = ev.get("is") or {}, ev.get("oos") or {}
+    meta = R.TARGET_META.get(spec["target"], {"duration": 1.0, "tc_bp": 5.0})
+    s = frame.signal(spec).dropna()
+    sig_val = float(s.iloc[-1]) if not s.empty else 0.0
+    z_val = float((sig_val - s.mean()) / (s.std() or 1.0)) if not s.empty else 0.0
+    inst, up, down = TRADES[spec["target"]]
+    direction_txt = up if sig_val > 0 else down
+    legs = [
+        {"role": "primary", "instrument": inst, "direction": direction_txt,
+         "target_series": spec["target"], "horizon_bdays": spec["horizon"]},
+        {"role": "rate_hedge", "instrument": "Duration-matched UST / SOFR swap",
+         "duration_years": meta["duration"], "est_one_way_tc_bp": meta["tc_bp"]},
+    ]
+    proof_card = {
+        "in_sample": {
+            "n": is_.get("n"), "ic": is_.get("ic"), "t": is_.get("t"),
+            "gross_sharpe_ann": is_.get("sharpe_ann"), "net_sharpe_ann": is_.get("net_sharpe_ann"),
+            "max_drawdown_bp": is_.get("max_drawdown_bp"), "dsr": is_.get("dsr"),
+            "pbo_cscv": is_.get("pbo"), "regimes": is_.get("regimes"),
+            "walk_forward": {k: v for k, v in (is_.get("walk_forward") or {}).items() if k != "by_fold"},
+        },
+        "out_of_sample": {
+            "n": oos.get("n"), "ic": oos.get("ic"), "t": oos.get("t"),
+            "gross_sharpe_ann": oos.get("sharpe_ann"), "net_sharpe_ann": oos.get("net_sharpe_ann"),
+            "net_return_ann_pct": oos.get("net_return_ann_pct"),
+            "cost_drag_ann_bp": oos.get("cost_drag_ann_bp"),
+            "max_drawdown_bp": oos.get("max_drawdown_bp"), "dsr": oos.get("dsr"),
+            "regimes": oos.get("regimes"),
+        },
+        "gates": ev.get("gates"),
+        "hurdle_t": ev.get("hurdle_t"),
+        "n_trials": ev.get("n_trials"),
+        "marginal_sharpe_delta": ev.get("marginal_sharpe_delta"),
+    }
+    entry_exit = {
+        "as_of": str(s.index[-1].date()) if not s.empty else None,
+        "signal_value": round(sig_val, 3), "signal_z_hist": round(z_val, 2),
+        "entry_rule": f"|signal_z| >= 0.5 on {spec['feature']} ({spec['transform']}, {spec['window']}d)",
+        "exit_rule": f"Signal sign flip or {spec['horizon']}-business-day horizon expiry",
+        "trade_idea": trade_idea(spec, sig_val, z_val),
+    }
+    catalyst = value_trap_audit(store, catalyst_query) if catalyst_query else {"note": "index/macro trade; no single-issuer trap audit requested"}
+    kill_criteria = (
+        f"Stop/kill if rolling 60d live net P&L breaches 1.5x historical OOS max drawdown "
+        f"({oos.get('max_drawdown_bp')} bp), if SOFR_DISPERSION > 25 bp funding stress triggers, "
+        f"or upon PM revocation."
+    )
+    title = f"[Trial #{trial_id}] {inst} — {direction_txt} ({spec['horizon']}bd)"
+    mid = store.x(
+        "INSERT INTO trade_memos(run_id,trial_id,title,legs,hedge_ratio,entry_exit,proof_card,catalyst_audit,kill_criteria,status,created) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+        (run_id, int(trial_id), title, json.dumps(legs), f"DV01-neutral (mod dur ~{meta['duration']}y)",
+         json.dumps(entry_exit), json.dumps(proof_card), json.dumps(catalyst), kill_criteria, "pending_approval", now()))
+    return {"memo_id": mid, "title": title, "status": "pending_approval", "proof_card": proof_card, "entry_exit": entry_exit}
+
+
+def anomaly_agent(store, frame, run_id):
+    """Agent 1 of the 5-agent Hedge-Fund Pod: Data & Market-Anomaly Agent."""
+    tools = [
+        Tool("market_snapshot", "Latest levels, 20d changes and 1y z-scores across rates, spreads, OFR stress, funding and flows.",
+             obj({}), lambda: market_snapshot(frame)),
+        credit_tool(store),
+    ]
+    system = (
+        "You are the Data & Market-Anomaly Agent of a fixed-income hedge-fund research pod. "
+        "Inspect funding/SOFR dispersion, Primary Dealer HY inventory, daily rating transitions / Fallen Angels, "
+        "30-day 144A primary supply, ETF par-flow extremes, and cross-sectional Merton/curve RV dislocations. "
+        "Emit a concise, structured anomaly memo highlighting the top 3-5 actionable market dislocations and any stale/missing feeds."
+    )
+    return Agent("anomaly", system, tools, effort="low", max_turns=6, token_budget=100_000)
+
+
 def briefing_agent(store, frame, run_id):
     brief = {}
 
@@ -355,6 +515,9 @@ def briefing_agent(store, frame, run_id):
         brief["md"] = markdown
         store.x("UPDATE runs SET summary=? WHERE id=?", (markdown, run_id))
         return {"saved": True}
+
+    def emit_trade_memo(trial_id, catalyst_query=None):
+        return build_trade_memo(store, frame, trial_id, run_id=run_id, catalyst_query=catalyst_query)
 
     tools = [
         credit_tool(store),
@@ -366,27 +529,35 @@ def briefing_agent(store, frame, run_id):
              "not backtested).", obj({"days": {"type": "integer"}}), lambda days: theme_pressure(store, days)),
         Tool("recent_research", "This cycle's trials and verdicts.", obj({}),
              lambda: store.q("SELECT id, family, status, critique FROM trials WHERE run_id=? AND kind='submitted'", (run_id,))),
+        Tool("value_trap_audit", "Run deterministic value-trap & catalyst check (8-K distress, PIT XBRL leverage/coverage, "
+             "live news/X LME keywords) on a specific issuer ticker, CUSIP or name.",
+             obj({"query": {"type": "string"}}), lambda query: value_trap_audit(store, query)),
+        Tool("emit_trade_memo", "Build and queue a structured PM Trade Memo with Walk-Forward Proof Card for a promoted trial.",
+             obj({"trial_id": {"type": "integer"}, "catalyst_query": {"type": "string"}}), emit_trade_memo),
         Tool("write_brief", "Save the final signal brief (markdown).", obj({"markdown": {"type": "string"}}), write_brief),
     ]
-    system = ("You are the Briefing agent. Write a concise IG and HY credit brief for fixed-income PMs: market "
-              "state (spreads vs Treasuries, CDX, equity-credit correlation, macro), single-name CDS activity, fund "
-              "flows and cash vs redemptions, active positioning vs benchmark (IG funds vs USIG, HY funds "
-              "vs USHY), the largest issuers and any with notable 8-K filings, news or CDS trading (credit_intel issuer), notable bond moves, live signals with "
-              "their trade ideas, walk-forward and holdout evidence and approval status, typed events by theme, research "
-              "outcomes, and caveats. Trade ideas come only from live_signals: label pending_approval ones NOT yet "
-              "approved by a human, and say they are research ideas, not orders. Label news theme pressure and "
-              "credit_intel as live context, not backtested. Call write_brief once.")
-    return Agent("briefer", system, tools, effort="medium", max_turns=8, token_budget=150_000)
+    system = ("You are the Trade Structuring & PM Brief agent. Write a concise IG and HY credit brief for fixed-income PMs: market "
+              "state (spreads vs Treasuries, CDX, SOFR funding/swap spreads, Primary Dealer inventory, OFR stress), single-name CDS activity, fund "
+              "flows and cash vs redemptions, active positioning vs benchmark (IG vs USIG, HY vs USHY), rating migrations / Fallen Angels, "
+              "cross-sectional Merton & curve RV dislocations (audit candidates with value_trap_audit), live signals with "
+              "their trade ideas, net-of-cost walk-forward & holdout proof (DSR, PBO, max drawdown), approval status, typed events by theme, "
+              "research outcomes, and caveats. For any promoted pending_approval trial, call emit_trade_memo to queue a structured Trade Memo "
+              "for human PM sign-off. Label pending_approval ones NOT yet approved by a human, and say they are research ideas, not orders. "
+              "Label news/X theme pressure and credit_intel as live context, not backtested. Call write_brief once.")
+    return Agent("briefer", system, tools, effort="medium", max_turns=10, token_budget=180_000)
 
 
 # ----------------------------------------------------------------------------- orchestrator
-def run_cycle(store, llm, run_id=None, submissions=3, docs=60, ingest=True, offline=False):
+def run_cycle(store, llm, run_id=None, submissions=3, docs=60, ingest=True, offline=False, pod=False):
     run_id = run_id or uuid.uuid4().hex[:10]
     store.x("INSERT OR REPLACE INTO runs(id,kind,status,started) VALUES(?,?,?,?)", (run_id, "cycle", "running", now()))
     try:
         if ingest:
             store.audit(run_id, "orchestrator", "ingest", ingest_all(store, offline=offline))
         frame = R.Frame(store)
+        if pod:  # 5-agent Hedge-Fund Pod adds the Data & Market-Anomaly Agent ahead of Knowledge/Research
+            an = anomaly_agent(store, frame, run_id)
+            run_agent(store, llm, an, f"Run daily data/market-anomaly scan for {now()[:10]}.", run_id)
         k = knowledge_agent(store, run_id, docs)
         run_agent(store, llm, k, f"Process up to {docs} unprocessed news documents into typed events.", run_id)
         r = researcher_agent(store, llm, frame, run_id, submissions)

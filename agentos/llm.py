@@ -5,6 +5,7 @@ unchanged) and hands the kernel only normalized turns: text, tool_calls, stop, u
 
 Providers (AGENTOS_PROVIDER):
   anthropic      Claude API (default; server-side refusal fallback on)
+  gemini         Google Gemini API (GEMINI_API_KEY or GOOGLE_API_KEY)
   bedrock        Claude via Amazon Bedrock          (AWS_REGION)
   vertex         Claude via Google Vertex AI        (VERTEX_PROJECT_ID, VERTEX_REGION)
   foundry        Claude via Microsoft Foundry       (ANTHROPIC_FOUNDRY_API_KEY, FOUNDRY_RESOURCE)
@@ -16,8 +17,9 @@ Set AGENTOS_RECORD=path.jsonl to record every normalized turn for later replay.
 import json, os
 from dataclasses import asdict, dataclass, field
 
-DEFAULT_MODEL = {"anthropic": "claude-opus-5-5", "bedrock": "anthropic.claude-opus-5-5",
+DEFAULT_MODEL = {"anthropic": "claude-opus-5-5", "gemini": "gemini-3.1-pro-preview", "bedrock": "anthropic.claude-opus-5-5",
                  "vertex": "claude-opus-5-5", "foundry": "claude-opus-5-5"}
+GEMINI_OPENAI_BASE = "https://generativelanguage.googleapis.com/v1beta/openai"
 
 
 @dataclass
@@ -89,7 +91,7 @@ class OpenAICompatSession:
                  for c in msg.get("tool_calls") or []]
         u = body.get("usage", {})
         finish = body["choices"][0].get("finish_reason", "end_turn")
-        return Turn(text=msg.get("content") or "", tool_calls=calls,
+        return Turn(model=body.get("model") or self.model, text=msg.get("content") or "", tool_calls=calls,
                     stop="max_tokens" if finish == "length" else "tool_use" if calls else finish,
                     usage={"in": u.get("prompt_tokens", 0), "out": u.get("completion_tokens", 0)})
 
@@ -128,6 +130,11 @@ class LLM:
             import httpx
             self.client = http or httpx.Client(base_url=os.environ["OPENAI_COMPAT_BASE_URL"], timeout=600,
                                                headers={"Authorization": f"Bearer {os.environ.get('OPENAI_COMPAT_API_KEY', '')}"})
+        elif p == "gemini":
+            import httpx
+            key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or ""
+            self.client = http or httpx.Client(base_url=os.environ.get("GEMINI_BASE_URL", GEMINI_OPENAI_BASE),
+                                               timeout=600, headers={"Authorization": f"Bearer {key}"})
         else:
             import anthropic
             self.client = {
@@ -141,7 +148,7 @@ class LLM:
     def session(self, agent, system, tools, effort="medium"):
         if self.provider == "replay":
             return ReplaySession(self.queues.get(agent, []))
-        if self.provider == "openai_compat":
+        if self.provider in ("openai_compat", "gemini"):
             s = OpenAICompatSession(self.client, self.model, system, tools, effort)
         else:
             s = AnthropicSession(self.client, self.model, system, tools, effort, self.provider == "anthropic")
