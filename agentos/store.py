@@ -19,6 +19,9 @@ CREATE TABLE IF NOT EXISTS trade_memos(id INTEGER PRIMARY KEY AUTOINCREMENT, run
   kill_criteria TEXT, status TEXT DEFAULT 'pending_approval', reviewer TEXT, created TEXT);
 CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, kind TEXT, status TEXT, started TEXT,
   finished TEXT, summary TEXT, usage TEXT);
+CREATE TABLE IF NOT EXISTS signal_ledger(date TEXT, trial_id INTEGER, target TEXT, position REAL,
+  signal_val REAL, signal_z REAL, target_level REAL, fwd_ret_bp REAL, net_ret_bp REAL,
+  status TEXT, recorded TEXT, PRIMARY KEY(date, trial_id));
 CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT, agent TEXT,
   kind TEXT, payload TEXT, ts TEXT);
 CREATE INDEX IF NOT EXISTS audit_run ON audit(run_id, id);
@@ -65,6 +68,29 @@ class Store:
             self.db.commit()
             return cur.rowcount
 
+    def executescript(self, sql):
+        """Execute multi-statement DDL cleanly under the store lock (portable with PostgresStore)."""
+        with self.lock:
+            self.db.executescript(sql)
+
+    def has_table(self, name):
+        """Return True if table `name` exists (portable with PostgresStore)."""
+        return bool(self.q("SELECT name FROM sqlite_master WHERE type='table' AND name=?", (name,)))
+
+    def table_columns(self, name):
+        """Return set of column names for table `name` (portable with PostgresStore)."""
+        return {r["name"] for r in self.q(f"PRAGMA table_info({name})")}
+
+    def recover_orphaned_runs(self):
+        """Mark any runs left in queued/running after an unexpected process restart."""
+        orphans = self.q("SELECT id, status FROM runs WHERE status IN ('queued','running')")
+        for r in orphans:
+            self.update("UPDATE runs SET status='aborted_on_restart', finished=? WHERE id=? AND status IN ('queued','running')",
+                        (now(), r["id"]))
+            self.audit(r["id"], "orchestrator", "crash_recovery",
+                       {"previous_status": r["status"], "new_status": "aborted_on_restart"})
+        return len(orphans)
+
     def audit(self, run_id, agent, kind, payload):
         payload_s = json.dumps(payload, default=str)
         ts = now()
@@ -80,19 +106,32 @@ class Store:
             return aid
 
     def verify_audit_chain(self):
-        """Verify cryptographic SHA-256 continuity across all hash-chained audit rows."""
+        """Verify cryptographic SHA-256 continuity AND full coverage across all audit rows."""
+        total = self.q("SELECT count(*) n FROM audit")[0]["n"]
+        unchained = self.q(
+            "SELECT count(*) n FROM audit a LEFT JOIN audit_chain c ON c.audit_id=a.id WHERE c.audit_id IS NULL"
+        )[0]["n"]
         rows = self.q(
             "SELECT a.id, a.run_id, a.agent, a.kind, a.payload, a.ts, c.prev_hash, c.row_hash "
             "FROM audit_chain c JOIN audit a ON a.id=c.audit_id ORDER BY c.audit_id")
         prev = "GENESIS"
         for r in rows:
             if r["prev_hash"] != prev:
-                return {"valid": False, "checked": len(rows), "broken_at_id": r["id"], "reason": "prev_hash_mismatch"}
+                return {"valid": False, "chain_intact": False, "total_audit_rows": total,
+                        "checked": len(rows), "unchained_rows": unchained,
+                        "broken_at_id": r["id"], "reason": "prev_hash_mismatch"}
             exp = _row_hash(prev, r["id"], r["run_id"], r["agent"], r["kind"], r["payload"], r["ts"])
             if r["row_hash"] != exp:
-                return {"valid": False, "checked": len(rows), "broken_at_id": r["id"], "reason": "row_hash_mismatch"}
+                return {"valid": False, "chain_intact": False, "total_audit_rows": total,
+                        "checked": len(rows), "unchained_rows": unchained,
+                        "broken_at_id": r["id"], "reason": "row_hash_mismatch"}
             prev = r["row_hash"]
-        return {"valid": True, "checked": len(rows), "tip_hash": prev}
+        complete = (unchained == 0)
+        out = {"valid": complete, "chain_intact": True, "total_audit_rows": total,
+               "checked": len(rows), "unchained_rows": unchained, "tip_hash": prev}
+        if not complete:
+            out["reason"] = f"{unchained} audit rows are missing from audit_chain (legacy pre-chain rows)"
+        return out
 
     def node(self, id, type, label, **props):
         self.x("INSERT OR REPLACE INTO nodes VALUES(?,?,?,?)", (id, type, label, json.dumps(props)))

@@ -433,7 +433,7 @@ def ingest_fedreg(store, offline=False, start=2010):
 
 
 def ingest_credit(store, offline=False):
-    store.db.executescript(SCHEMA)
+    store.executescript(SCHEMA)
     from .etf import ingest_etf
     out = {"dtcc": ingest_dtcc(store, offline), "nport_filings": ingest_nport(store, offline),
            "etf_issuer_sites": ingest_etf(store, offline),

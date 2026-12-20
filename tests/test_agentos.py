@@ -1,5 +1,6 @@
 """Offline tests: data snapshots + scripted (replay) LLM. Run: python -m pytest -q"""
 import json
+import math
 import sqlite3
 
 import httpx
@@ -257,7 +258,15 @@ def test_openai_compat_length_and_bad_arguments():
 
 
 def test_reevaluation_keeps_history_uses_original_hurdle_and_fails_closed(env, tmp_path, monkeypatch):
-    monkeypatch.setattr(R, "walk_forward", lambda *a, **k: {"folds": 5, "pooled_t": 3.0, "pct_folds_positive": 1.0})  # mechanics only
+    # Mechanics-only test: stub backtest metrics so calendar drift never breaks re-evaluation gate assertions;
+    # hurdle(n_trials) and real signal redundancy(frame, spec, earlier) still execute un-mocked.
+    _orig_bt = R.backtest
+    def _stub_bt(frame, spec, sample, n_trials=1):
+        base = _orig_bt(frame, spec, sample, n_trials=n_trials)
+        if sample == "is":
+            return {**base, "t": 4.0, "walk_forward": {"folds": 5, "pooled_t": 3.0, "pct_folds_positive": 1.0}}
+        return {**base, "n": 40, "ic": 0.35, "t": 2.3, "net_sharpe_ann": 0.9, "tranched_net_sharpe_ann": 0.8}
+    monkeypatch.setattr(R, "backtest", _stub_bt)
     s = Store(str(tmp_path / "re.db"))
     src = env[0].q("SELECT sid, date, value FROM series")
     s.x("INSERT INTO series VALUES(?,?,?)", [(r["sid"], r["date"], r["value"]) for r in src], many=True)
@@ -761,3 +770,144 @@ def test_phase4_value_trap_memo_audit_chain_pg_ddl_and_rbac(env, tmp_path, monke
     assert c.post(f"/api/memos/{memo['memo_id']}/review", json={"reviewer": "bob", "decision": "approve"},
                   headers={"Authorization": "Bearer tok_r"}).json()["status"] == "approved"
     assert c.get("/api/audit/verify", headers={"Authorization": "Bearer tok_v"}).json()["valid"] is True
+
+
+# ----------------------------------------------------------------------------- Institutional hardening tests
+def test_rbac_blocks_reviewer_spoofing_and_sets_security_headers(env, tmp_path, monkeypatch):
+    s = Store(str(tmp_path / "rbac.db"))
+    s.x("INSERT INTO series VALUES(?,?,?)", [(r["sid"], r["date"], r["value"]) for r in env[0].q("SELECT sid, date, value FROM series")], many=True)
+    f = R.Frame(s)
+    ev = R.evaluate(f, GOOD, n_trials=2, approved_specs=[])
+    tid = s.x("INSERT INTO trials(spec_hash,family,spec,kind,is_stats,oos_stats,status) VALUES('h_sp','f',?,'submitted',?,?,'pending_approval')",
+              (json.dumps(GOOD), json.dumps(ev["is"]), json.dumps(ev)))
+    monkeypatch.setenv("AGENTOS_DB", str(tmp_path / "rbac.db"))
+    monkeypatch.setenv("AGENTOS_API_TOKENS", "tok_r:bob:reviewer,tok_a:carol:admin")
+    import importlib
+    from fastapi.testclient import TestClient
+    import agentos.api as api
+    importlib.reload(api)
+    c = TestClient(api.app, base_url="http://localhost")
+    # Attempting to spoof carol using bob's token is rejected (403)
+    bad = c.post(f"/api/trials/{tid}/review", json={"reviewer": "carol", "decision": "approve"},
+                 headers={"Authorization": "Bearer tok_r"})
+    assert bad.status_code == 403
+    # Omitting reviewer binds server-side to authenticated principal 'bob'
+    ok = c.post(f"/api/trials/{tid}/review", json={"decision": "approve"},
+                headers={"Authorization": "Bearer tok_r"})
+    assert ok.status_code == 200 and ok.json()["reviewer"] == "bob"
+    assert ok.headers["x-content-type-options"] == "nosniff"
+    assert ok.headers["x-frame-options"] == "DENY"
+    assert ok.headers["cache-control"] == "no-store"
+    # Audit row records 'bob', never spoofed identity
+    aud = s.q("SELECT agent FROM audit WHERE kind='review' ORDER BY id DESC LIMIT 1")[0]
+    assert aud["agent"] == "bob"
+
+
+def test_audit_chain_flags_unchained_rows_and_crash_recovery(tmp_path):
+    s = Store(str(tmp_path / "aud.db"))
+    # Simulate a legacy unchained audit row inserted directly into audit
+    s.x("INSERT INTO audit(run_id,agent,kind,payload,ts) VALUES('r0','a','legacy','{}','2026-01-01T00:00:00')")
+    s.audit("r1", "a", "chained", {"ok": True})
+    v = s.verify_audit_chain()
+    assert v["chain_intact"] is True and v["unchained_rows"] == 1 and v["valid"] is False
+    # Orphaned run crash recovery
+    s.x("INSERT INTO runs(id,kind,status,started) VALUES('orphan1','cycle','running','2026-12-20T00:00:00')")
+    assert s.recover_orphaned_runs() == 1
+    assert s.q("SELECT status FROM runs WHERE id='orphan1'")[0]["status"] == "aborted_on_restart"
+
+
+def test_postgres_store_portability_sql_translation_and_migration(tmp_path):
+    from agentos import storage_pg as PG
+    assert PG.translate_sqlite_sql_for_pg("INSERT OR IGNORE INTO docs VALUES(?,?)") == "INSERT INTO docs VALUES(?,?) ON CONFLICT DO NOTHING"
+    rep = PG.translate_sqlite_sql_for_pg(
+        "INSERT OR REPLACE INTO series VALUES(?,?,?)", table_columns={"series": ["sid", "date", "value"]})
+    assert "ON CONFLICT(sid,date) DO UPDATE SET value=EXCLUDED.value" in rep
+    # Exercise full PostgresStore interface via SQLAlchemy engine
+    pg_url = f"sqlite:///{tmp_path / 'pg_sim.db'}"
+    ps = PG.PostgresStore(pg_url)
+    assert ps.has_table("series") and "value" in ps.table_columns("series")
+    ps.node("issuer:1", "issuer", "ACME", sector="tech")
+    ps.edge("issuer:1", "in_sector", "sector:tech")
+    ps.audit("r_pg", "tester", "check", {"x": 1})
+    assert ps.verify_audit_chain()["valid"] is True
+    # Test full SQLite -> PostgresStore migration helper
+    src_path = tmp_path / "src.db"
+    src = Store(str(src_path))
+    src.x("INSERT INTO series VALUES('DGS10','2026-12-18',4.25)")
+    src.node("n1", "theme", "rates")
+    counts = PG.migrate_sqlite_to_postgres(str(src_path), f"sqlite:///{tmp_path / 'mig.db'}")
+    assert counts["series"] == 1 and counts["nodes"] == 1
+
+
+def test_pit_pub_lags_fixed_calendar_split_dynamic_pnl_and_tranched_hac(env):
+    _, f = env
+    assert R.pub_lag("DRTSCILM") == 30
+    assert R.pub_lag("PD_HY_CORP") == 7
+    assert R.pub_lag("ICSA") == 5
+    assert R.pub_lag("DGS10") == 1
+    assert R.pub_lag("EDGAR_8K_ALL") == 0
+    _, cut, mode = f.split_info(GOOD)
+    assert mode == "fixed_calendar_2021" and cut >= pd.Timestamp("2021-01-01")
+    ev = R.evaluate(f, GOOD, n_trials=3, approved_specs=[])
+    assert ev["is"]["split_mode"] == "fixed_calendar_2021"
+    assert ev["is"]["tranched_net_sharpe_ann"] is not None
+    assert ev["is"]["hac_t"] is not None
+    assert ev["oos"]["tranched_net_sharpe_ann"] is not None
+    assert ev["is"]["avg_tc_stress_mult"] >= 1.0
+    # Dynamic duration for DGS10 varies with yield regime (higher duration when yields are lower)
+    d10 = f.duration_series("DGS10").dropna()
+    assert d10.max() > d10.min() + 0.5
+
+
+def test_exact_bsm_merton_solver_and_cross_sectional_integration(tmp_path):
+    from statistics import NormalDist
+    from agentos import cross_sectional as CS, etf as E, fundamentals as FN, ratings as RT, refdata as RF
+    # Verify exact BSM equity equation holds: E = V*N(d1) - D*exp(-rT)*N(d2)
+    E_val, sig_e, D_val, r, T = 10e9, 0.40, 8e9, 0.04, 1.0
+    res = CS.solve_merton_bsm(E_val, sig_e, D_val, r=r, T=T)
+    assert res["converged"] is True and res["distance_to_default"] > 0
+    V, sig_a = res["asset_value"], res["asset_vol_pct"] / 100.0
+    nd = NormalDist()
+    d1 = (math.log(V / D_val) + (r + 0.5 * sig_a ** 2) * T) / (sig_a * math.sqrt(T))
+    d2 = d1 - sig_a * math.sqrt(T)
+    E_check = V * nd.cdf(d1) - D_val * math.exp(-r * T) * nd.cdf(d2)
+    assert abs(E_check - E_val) / E_val < 1e-4
+    # Higher distress (lower equity / higher vol) strictly decreases DD and widens implied spread
+    stressed = CS.solve_merton_bsm(3e9, 0.70, 8e9, r=r, T=T)
+    assert stressed["distance_to_default"] < res["distance_to_default"]
+    assert stressed["merton_implied_spread_bp"] > res["merton_implied_spread_bp"]
+
+    # End-to-end integration with PIT issuer_shares + issuer_fundamentals
+    s = Store(str(tmp_path / "bsm.db"))
+    E.ensure_schema(s)
+    s.executescript(CS.SCHEMA + FN.SCHEMA + RT.SCHEMA + RF.SCHEMA)
+    dates = pd.bdate_range("2026-09-01", periods=70)
+    prices = [25.0 * (0.992 ** i) for i in range(70)]
+    s.x("INSERT INTO equity_price_hist VALUES(?,?,?,?,?)",
+        [("BSMCO", str(d.date()), p, p, 1e6) for d, p in zip(dates, prices)], many=True)
+    s.x("INSERT INTO issuer_ref(cusip6,name,cls,sector,ticker,cik,ig_mv,hy_mv) VALUES('222222','BSM CORP','HY','Tech','BSMCO',55555,0,5e6)")
+    s.x("INSERT INTO issuer_fundamentals VALUES(55555,'BSMCO','BSM CORP','2026-09-30','2026-11-01',6e9,1e9,2e8,5.8e9,7e8,4e8,1e8,8.3,1.75,0.2,0.02)")
+    s.x("INSERT INTO issuer_shares VALUES(55555,'2026-09-30','2026-11-01',100000000)")
+    s.x("INSERT INTO bond_spread_hist VALUES('2026-12-17','HYG','222222AA1','BSM CORP','Tech',95.0,8.5,8.5,3.5,3.6,350.0,50.0,0,1,'2024-01-01')")
+    m = CS.merton_signals(s)
+    assert m["bsm_merton_solved"] == 1 and m["equity_proxy_fallback"] == 0
+    w = m["bearish_merton_warnings"][0]
+    assert w["model"] == "bsm_merton_1974" and w["distance_to_default"] is not None and w["merton_implied_spread_bp"] is not None
+
+
+def test_forward_signal_ledger_records_and_marks_to_market(env, tmp_path):
+    s = Store(str(tmp_path / "led.db"))
+    s.x("INSERT INTO series VALUES(?,?,?)", [(r["sid"], r["date"], r["value"]) for r in env[0].q("SELECT sid, date, value FROM series")], many=True)
+    f = R.Frame(s)
+    spec = {"target": "DGS2", "horizon": 5, "feature": "DGS2", "transform": "change", "window": 20, "direction": 1, "regime": None}
+    tid = s.x("INSERT INTO trials(spec_hash,family,spec,kind,status) VALUES('h_led','rates->DGS2',?,'submitted','approved')",
+              (json.dumps(spec),))
+    # Insert an earlier historical call so mark-to-market has matured data
+    past_dt = str(f.w["DGS2"].dropna().index[-30].date())
+    s.x("INSERT INTO signal_ledger VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+        (past_dt, tid, "DGS2", 1.0, 10.0, 1.2, 4.0, None, None, "approved", "2026-01-01T00:00:00"))
+    res = A.record_live_ledger(s, f)
+    assert res["recorded"] == 1 and res["marked"] == 1
+    summ = A.ledger_summary(s)
+    assert summ["summary"]["total_calls"] == 2 and summ["summary"]["matured_active_calls"] == 1
+

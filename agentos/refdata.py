@@ -91,7 +91,7 @@ def sec_tickers(offline=False):
 def link(store, offline=False, limit=None):
     """Refresh holdings-derived columns for every issuer; OpenFIGI-map only issuers never mapped before.
     shortcut: a failed or empty OpenFIGI answer is never retried; clear issuer_ref.mapped to retry."""
-    store.db.executescript(SCHEMA)
+    store.executescript(SCHEMA)
     u = universe(store)
     if u.empty:
         return {"issuers": 0}
@@ -254,7 +254,7 @@ def issuer_profile(store, q):
                    "ORDER BY valid_time DESC LIMIT 20", (node,)) if node else []
     from . import fundamentals as FN
     xbrl = FN.fundamentals_as_of(store, cik) if cik else None
-    has_rt = store.q("SELECT name FROM sqlite_master WHERE type='table' AND name='bond_rating_tier'")
+    has_rt = store.has_table("bond_rating_tier")
     tiers = (store.q(
         f"SELECT tier, count(*) bonds, sum(is_fallen_angel) fallen_angels FROM bond_rating_tier "
         f"WHERE cusip6 IN ({ph}) AND asof=(SELECT max(asof) FROM bond_rating_tier) GROUP BY tier", tuple(c6))

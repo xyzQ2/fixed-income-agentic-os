@@ -19,6 +19,11 @@ CREATE TABLE IF NOT EXISTS issuer_fundamentals(
   PRIMARY KEY(cik, period_end, filed)
 );
 CREATE INDEX IF NOT EXISTS issuer_fund_cf ON issuer_fundamentals(cik, filed);
+CREATE TABLE IF NOT EXISTS issuer_shares(
+  cik INTEGER, period_end TEXT, filed TEXT, shares_out REAL,
+  PRIMARY KEY(cik, period_end, filed)
+);
+CREATE INDEX IF NOT EXISTS issuer_shares_cf ON issuer_shares(cik, filed);
 """
 
 FORMS = {"10-K", "10-Q", "10-K/A", "10-Q/A"}
@@ -200,14 +205,51 @@ def parse_companyfacts(raw, cik, ticker=None, name=None):
     return rows
 
 
+def parse_company_shares(raw, cik):
+    """Pure parser: extract strictly PIT common shares outstanding from SEC EDGAR companyfacts XBRL."""
+    data = json.loads(raw)
+    facts = data.get("facts", {})
+    sources = [
+        (facts.get("dei", {}), "EntityCommonStockSharesOutstanding", 0),
+        (facts.get("us-gaap", {}), "CommonStockSharesOutstanding", 1),
+    ]
+    by_anchor = {}
+    for ns, tag, prio in sources:
+        node = ns.get(tag)
+        if not node:
+            continue
+        items = node.get("units", {}).get("shares") or []
+        for it in items:
+            if str(it.get("form") or "") not in FORMS:
+                continue
+            end, filed, val = it.get("end"), it.get("filed"), it.get("val")
+            if not (end and filed) or not val or float(val) <= 0:
+                continue
+            key = (end[:10], filed[:10])
+            cur = by_anchor.get(key)
+            if cur is None or prio < cur[0]:
+                by_anchor[key] = (prio, float(val))
+    anchors = sorted(by_anchor)[-24:]
+    return [(int(cik), end, filed, by_anchor[(end, filed)][1]) for end, filed in anchors]
+
+
+def shares_as_of(store, cik, as_of="9999-12-31"):
+    """Return latest strictly PIT shares outstanding filed ON OR BEFORE `as_of`."""
+    store.executescript(SCHEMA)
+    rows = store.q(
+        "SELECT shares_out, filed, period_end FROM issuer_shares WHERE cik=? AND filed<=? "
+        "ORDER BY filed DESC, period_end DESC LIMIT 1", (int(cik), str(as_of)[:10]))
+    return rows[0] if rows else None
+
+
 def ingest_fundamentals(store, offline=False, limit=60):
     """Fetch & parse SEC EDGAR companyfacts XBRL for top linked HY/IG issuers + curated ISSUERS."""
-    store.db.executescript(SCHEMA)
+    store.executescript(SCHEMA)
     h = {"User-Agent": SEC_UA}
     targets = {}
     for cik, name, _, _ in ISSUERS:
         targets[int(cik)] = ("", name)
-    has_ref = store.q("SELECT name FROM sqlite_master WHERE type='table' AND name='issuer_ref'")
+    has_ref = store.has_table("issuer_ref")
     if has_ref:
         # Prioritize largest HY issuers first, then largest IG issuers
         for cls, k in (("HY", int(limit * 0.7)), ("IG", int(limit * 0.3))):
@@ -224,7 +266,7 @@ def ingest_fundamentals(store, offline=False, limit=60):
                 if r and r[0]["t"]:
                     targets[cik] = (r[0]["t"], targets[cik][1])
 
-    ok, total_rows = 0, 0
+    ok, total_rows, share_rows = 0, 0, 0
     for cik, (ticker, name) in targets.items():
         snap = f"xbrl/CIK{cik:010d}.json"
         try:
@@ -236,15 +278,19 @@ def ingest_fundamentals(store, offline=False, limit=60):
                 store.x("INSERT OR REPLACE INTO issuer_fundamentals VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows, many=True)
                 ok += 1
                 total_rows += len(rows)
+            sh = parse_company_shares(raw, cik)
+            if sh:
+                store.x("INSERT OR REPLACE INTO issuer_shares VALUES(?,?,?,?)", sh, many=True)
+                share_rows += len(sh)
         except (RuntimeError, ValueError, KeyError):
             continue
-    return {"ciks_parsed": ok, "fundamental_snapshots": total_rows}
+    return {"ciks_parsed": ok, "fundamental_snapshots": total_rows, "share_snapshots": share_rows}
 
 
 # ---------------------------------------------------------------- strictly PIT queries & credit screens
 def fundamentals_as_of(store, cik, as_of="9999-12-31"):
     """Return an issuer's latest fundamentals filed ON OR BEFORE `as_of` (strict PIT, zero look-ahead)."""
-    store.db.executescript(SCHEMA)
+    store.executescript(SCHEMA)
     rows = store.q(
         "SELECT * FROM issuer_fundamentals WHERE cik=? AND filed<=? "
         "ORDER BY filed DESC, period_end DESC LIMIT 2", (int(cik), str(as_of)[:10]))
@@ -252,13 +298,16 @@ def fundamentals_as_of(store, cik, as_of="9999-12-31"):
         return None
     cur = rows[0]
     prev = rows[1] if len(rows) > 1 else None
+    sh = shares_as_of(store, cik, as_of=as_of)
     out = {
         "cik": cur["cik"], "ticker": cur["ticker"], "name": cur["name"],
         "period_end": cur["period_end"], "filed": cur["filed"],
         "total_debt_mm": round(cur["total_debt"] / 1e6, 1) if cur["total_debt"] is not None else None,
+        "st_debt_mm": round(cur["st_debt"] / 1e6, 1) if cur["st_debt"] is not None else None,
         "cash_mm": round(cur["cash"] / 1e6, 1) if cur["cash"] is not None else None,
         "net_debt_mm": round(cur["net_debt"] / 1e6, 1) if cur["net_debt"] is not None else None,
         "ltm_ebitda_mm": round(cur["ltm_ebitda"] / 1e6, 1) if cur["ltm_ebitda"] is not None else None,
+        "shares_out": sh["shares_out"] if sh else None,
         "net_leverage": cur["net_leverage"],
         "interest_coverage": cur["interest_coverage"],
         "cash_st_debt": cur["cash_st_debt"],
@@ -271,11 +320,11 @@ def fundamentals_as_of(store, cik, as_of="9999-12-31"):
 
 def leverage_screen(store, cls=None, top=15):
     """Cross-sectional credit fundamental screen: highest net leverage, lowest interest coverage, worst deterioration."""
-    store.db.executescript(SCHEMA)
+    store.executescript(SCHEMA)
     join_ref = ""
     where_cls = ""
     args = ()
-    if cls and store.q("SELECT name FROM sqlite_master WHERE type='table' AND name='issuer_ref'"):
+    if cls and store.has_table("issuer_ref"):
         join_ref = "JOIN (SELECT DISTINCT cik, cls FROM issuer_ref WHERE cik IS NOT NULL) r ON r.cik=f.cik "
         where_cls = "WHERE r.cls=? "
         args = (cls.upper(),)

@@ -131,7 +131,7 @@ def parse_treasury_csv(raw):
 
 def ingest_treasury_curve(store, offline=False, years=3):
     """Ingest same-day Treasury.gov par yield curves into ust_curve_daily and fill newer/missing DGS* series dates."""
-    store.db.executescript(SCHEMA)
+    store.executescript(SCHEMA)
     cur_y = pd.Timestamp.today().year
     curve_rows, by_sid = [], {}
     for y in range(cur_y - years + 1, cur_y + 1):
@@ -294,7 +294,7 @@ def _dtcc_rates_file(d, offline):
 
 def ingest_dtcc_rates(store, offline=False):
     """Ingest DTCC CFTC Cumulative Rates -> spot USD SOFR OIS swap curve (1Y-30Y) and swap spreads."""
-    store.db.executescript(SCHEMA)
+    store.executescript(SCHEMA)
     seen = {r["date"] for r in store.q("SELECT date FROM dtcc_rates_seen")}
     days = [d.strftime("%Y_%m_%d") for d in pd.bdate_range(DTCC_RATES_START, pd.Timestamp.today().normalize())]
     todo = [d for d in days if d not in seen]
@@ -350,7 +350,7 @@ def ingest_ofr_fsi(store, offline=False):
 
 
 def ingest_rates(store, offline=False):
-    store.db.executescript(SCHEMA)
+    store.executescript(SCHEMA)
     return {
         "treasury_curve": ingest_treasury_curve(store, offline),
         "nyfed": ingest_nyfed(store, offline),

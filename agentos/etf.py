@@ -114,8 +114,8 @@ UST = {
 
 
 def ensure_schema(store):
-    store.db.executescript(SCHEMA)
-    have = {r["name"] for r in store.q("PRAGMA table_info(etf_hold)")}
+    store.executescript(SCHEMA)
+    have = store.table_columns("etf_hold")
     for col, typ in _EXTRA_HOLD_COLS:
         if col not in have:
             store.x(f"ALTER TABLE etf_hold ADD COLUMN {col} {typ}")
@@ -498,7 +498,7 @@ def etf_activity(store, top=12):
 def _ust_curve(store, asof):
     """Return {tenor_years: yield_pct} as of `asof`, preferring same-day Treasury.gov curve then FRED series."""
     curve = {}
-    has_live = store.q("SELECT name FROM sqlite_master WHERE type='table' AND name='ust_curve_daily'")
+    has_live = store.has_table("ust_curve_daily")
     if has_live:
         dt = store.q("SELECT max(date) d FROM ust_curve_daily WHERE date<=?", (asof,))[0]["d"]
         if dt:

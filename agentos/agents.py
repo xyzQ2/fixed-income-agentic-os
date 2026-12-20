@@ -309,8 +309,10 @@ def credit_tool(store):
 # ----------------------------------------------------------------------------- briefing agent
 def theme_pressure(store, days):
     """Live-only: typed news events by theme and credit direction. NOT backtestable (news history ~days)."""
+    import pandas as pd
+    cut = (pd.Timestamp.today().normalize() - pd.Timedelta(days=int(days))).strftime("%Y-%m-%d")
     rows = store.q("SELECT e.dst theme, n.props FROM edges e JOIN nodes n ON n.id=e.src "
-                   "WHERE e.rel='about' AND e.valid_time >= date('now', ?)", (f"-{int(days)} day",))
+                   "WHERE e.rel='about' AND e.valid_time >= ?", (cut,))
     out = {}
     for r in rows:
         d = json.loads(r["props"]).get("credit_direction")
@@ -451,19 +453,23 @@ def build_trade_memo(store, frame, trial_id, run_id="manual", catalyst_query=Non
     ]
     proof_card = {
         "in_sample": {
-            "n": is_.get("n"), "ic": is_.get("ic"), "t": is_.get("t"),
+            "n": is_.get("n"), "ic": is_.get("ic"), "t": is_.get("t"), "hac_t": is_.get("hac_t"),
             "gross_sharpe_ann": is_.get("sharpe_ann"), "net_sharpe_ann": is_.get("net_sharpe_ann"),
+            "tranched_net_sharpe_ann": is_.get("tranched_net_sharpe_ann"),
             "max_drawdown_bp": is_.get("max_drawdown_bp"), "dsr": is_.get("dsr"),
-            "pbo_cscv": is_.get("pbo"), "regimes": is_.get("regimes"),
+            "pbo_cscv": is_.get("pbo"), "split_mode": is_.get("split_mode"),
+            "pub_lag_bdays": is_.get("pub_lag_bdays"), "regimes": is_.get("regimes"),
             "walk_forward": {k: v for k, v in (is_.get("walk_forward") or {}).items() if k != "by_fold"},
         },
         "out_of_sample": {
-            "n": oos.get("n"), "ic": oos.get("ic"), "t": oos.get("t"),
+            "n": oos.get("n"), "ic": oos.get("ic"), "t": oos.get("t"), "hac_t": oos.get("hac_t"),
             "gross_sharpe_ann": oos.get("sharpe_ann"), "net_sharpe_ann": oos.get("net_sharpe_ann"),
+            "tranched_net_sharpe_ann": oos.get("tranched_net_sharpe_ann"),
             "net_return_ann_pct": oos.get("net_return_ann_pct"),
             "cost_drag_ann_bp": oos.get("cost_drag_ann_bp"),
+            "avg_tc_stress_mult": oos.get("avg_tc_stress_mult"),
             "max_drawdown_bp": oos.get("max_drawdown_bp"), "dsr": oos.get("dsr"),
-            "regimes": oos.get("regimes"),
+            "split_mode": oos.get("split_mode"), "regimes": oos.get("regimes"),
         },
         "gates": ev.get("gates"),
         "hurdle_t": ev.get("hurdle_t"),
@@ -547,6 +553,80 @@ def briefing_agent(store, frame, run_id):
     return Agent("briefer", system, tools, effort="medium", max_turns=10, token_budget=180_000)
 
 
+def record_live_ledger(store, frame):
+    """Append immutable live forward paper-trading calls for approved/pending trials and mark matured calls to market.
+    Solves the LLM pretraining-cutoff verification problem by tracking true out-of-time realized performance."""
+    import pandas as pd
+    if not store.has_table("signal_ledger"):
+        return {"recorded": 0, "marked": 0}
+    trials = store.q("SELECT id, spec, status FROM trials WHERE status IN ('approved','pending_approval')")
+    recorded = 0
+    for r in trials:
+        spec = json.loads(r["spec"])
+        s = frame.signal(spec).dropna()
+        if s.empty:
+            continue
+        dt = s.index[-1]
+        dt_str = str(dt.date())
+        val = float(s.iloc[-1])
+        z = float((val - s.mean()) / (s.std() or 1.0))
+        pos = 0.0 if (abs(z) < 0.5 or val == 0.0) else (1.0 if val > 0 else -1.0)
+        tgt_s = frame.w[spec["target"]].dropna() if spec["target"] in frame.w else pd.Series(dtype=float)
+        lvl = float(tgt_s.loc[:dt].iloc[-1]) if not tgt_s.loc[:dt].empty else None
+        before = store.q("SELECT 1 FROM signal_ledger WHERE date=? AND trial_id=?", (dt_str, r["id"]))
+        if not before:
+            store.x(
+                "INSERT OR IGNORE INTO signal_ledger(date,trial_id,target,position,signal_val,signal_z,"
+                "target_level,fwd_ret_bp,net_ret_bp,status,recorded) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                (dt_str, r["id"], spec["target"], pos, round(val, 4), round(z, 3), lvl, None, None, r["status"], now()))
+            recorded += 1
+
+    # Mark matured open entries (horizon business days elapsed) against realized market closes
+    open_rows = store.q("SELECT l.*, t.spec FROM signal_ledger l JOIN trials t ON t.id=l.trial_id WHERE l.net_ret_bp IS NULL")
+    marked = 0
+    for row in open_rows:
+        spec = json.loads(row["spec"])
+        h = spec["horizon"]
+        dt = pd.Timestamp(row["date"])
+        y = frame.target(spec["target"], h)
+        if dt not in y.index or pd.isna(y.loc[dt]):
+            continue
+        dy = float(y.loc[dt])
+        pos = float(row["position"])
+        meta = R.TARGET_META.get(spec["target"], {"kind": "rate_pct", "duration": 1.0, "tc_bp": 0.0})
+        is_tr = meta["kind"] == "tr_index"
+        dur = float(frame.duration_series(spec["target"]).loc[dt]) if dt in frame.w.index else float(meta["duration"])
+        tc = float(frame.tc_series(spec["target"]).loc[dt]) if dt in frame.w.index else float(meta["tc_bp"])
+        carry = float(frame.carry_series(spec["target"], h).loc[dt]) if dt in frame.w.index else 0.0
+        c_bp = 0.0 if is_tr else (-pos * carry)
+        conv_bp = 0.0 if is_tr else (-pos * 0.5 * dur * (dur + 1.0) * (dy ** 2) / 10000.0)
+        fwd_bp = round(pos * dy * dur + conv_bp + c_bp, 2)
+        net_bp = round(fwd_bp - (2.0 * tc if pos != 0 else 0.0), 2)
+        store.update("UPDATE signal_ledger SET fwd_ret_bp=?, net_ret_bp=? WHERE date=? AND trial_id=? AND net_ret_bp IS NULL",
+                     (fwd_bp, net_bp, row["date"], row["trial_id"]))
+        marked += 1
+    return {"recorded": recorded, "marked": marked}
+
+
+def ledger_summary(store, limit=100):
+    """Return forward live paper-trading ledger entries and aggregate realized performance."""
+    if not store.has_table("signal_ledger"):
+        return {"entries": [], "summary": {"total_calls": 0, "matured": 0}}
+    rows = store.q("SELECT * FROM signal_ledger ORDER BY date DESC, trial_id DESC LIMIT ?", (int(limit),))
+    matured = [r for r in rows if r["net_ret_bp"] is not None and r["position"] != 0]
+    cum_net = round(sum(r["net_ret_bp"] for r in matured), 2) if matured else 0.0
+    hit = round(sum(1 for r in matured if r["net_ret_bp"] > 0) / len(matured), 3) if matured else None
+    return {
+        "summary": {
+            "total_calls": len(rows),
+            "matured_active_calls": len(matured),
+            "cum_net_ret_bp": cum_net,
+            "realized_hit_rate": hit,
+        },
+        "entries": rows,
+    }
+
+
 # ----------------------------------------------------------------------------- orchestrator
 def run_cycle(store, llm, run_id=None, submissions=3, docs=60, ingest=True, offline=False, pod=False):
     run_id = run_id or uuid.uuid4().hex[:10]
@@ -564,6 +644,7 @@ def run_cycle(store, llm, run_id=None, submissions=3, docs=60, ingest=True, offl
         run_agent(store, llm, r, f"Run one research cycle. You have {submissions} submissions. Today is {now()[:10]}.", run_id)
         b = briefing_agent(store, frame, run_id)
         run_agent(store, llm, b, "Write today's fixed-income signal brief.", run_id)
+        store.audit(run_id, "orchestrator", "ledger", record_live_ledger(store, frame))
         status = "done"
     except Exception as e:
         store.audit(run_id, "orchestrator", "error", {"error": f"{type(e).__name__}: {e}"})

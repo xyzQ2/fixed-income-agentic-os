@@ -43,7 +43,7 @@ def _iso_from_ts(ts):
 
 def _top_tickers(store, hy_n=12, ig_n=5):
     """Return list of (ticker, cik) for largest linked HY and IG issuers."""
-    if not store.q("SELECT name FROM sqlite_master WHERE type='table' AND name='issuer_ref'"):
+    if not store.has_table("issuer_ref"):
         return []
     out = []
     for cls, lim in (("HY", hy_n), ("IG", ig_n)):
@@ -56,7 +56,7 @@ def _top_tickers(store, hy_n=12, ig_n=5):
 
 
 def _ticker_to_cik(store):
-    if not store.q("SELECT name FROM sqlite_master WHERE type='table' AND name='issuer_ref'"):
+    if not store.has_table("issuer_ref"):
         return {}
     return {r["ticker"].upper(): int(r["cik"]) for r in store.q(
         "SELECT DISTINCT ticker, cik FROM issuer_ref WHERE ticker IS NOT NULL AND cik IS NOT NULL")}

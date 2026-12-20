@@ -119,18 +119,31 @@ def fetch(url, snap, offline=False, headers=None):
     raise RuntimeError(f"no data for {url} and no snapshot {path}")
 
 
+REVISED_MACRO_SERIES = {"NFCI", "ICSA", "DRTSCILM", "WRESBAL", "STLFSI4"}
+
+
 def _fetch_fred(sid, offline=False):
-    """Fetch a FRED series as CSV bytes: uses official FRED JSON API when FRED_API_KEY is set, else fredgraph.csv."""
+    """Fetch a FRED series as CSV bytes: uses official FRED JSON API when FRED_API_KEY is set, else fredgraph.csv.
+    For retroactively revised macro series, requests ALFRED initial-release-only vintages (output_type=4) when
+    FRED_API_KEY is available (disable with AGENTOS_ALFRED_VINTAGE=0)."""
     snap = f"fred_{sid}.csv"
     path = SNAP / snap
     key = os.environ.get("FRED_API_KEY")
     if not offline and key:
         try:
-            url = f"https://api.stlouisfed.org/fred/series/observations?series_id={sid}&api_key={key}&file_type=json"
+            use_alfred = sid in REVISED_MACRO_SERIES and os.environ.get("AGENTOS_ALFRED_VINTAGE", "1") != "0"
+            extra = "&output_type=4&realtime_start=1990-01-01&realtime_end=9999-12-31" if use_alfred else ""
+            url = f"https://api.stlouisfed.org/fred/series/observations?series_id={sid}&api_key={key}&file_type=json{extra}"
             r = httpx.get(url, timeout=30, follow_redirects=True)
             r.raise_for_status()
             obs = r.json().get("observations", [])
-            lines = [f"observation_date,{sid}"] + [f"{o['date']},{o['value']}" for o in obs if o.get("value") not in (None, "", ".")]
+            # Keep first-vintage observation per date when ALFRED output_type=4 is active
+            by_date = {}
+            for o in obs:
+                v = o.get("value")
+                if v not in (None, "", ".") and o["date"] not in by_date:
+                    by_date[o["date"]] = v
+            lines = [f"observation_date,{sid}"] + [f"{d},{by_date[d]}" for d in sorted(by_date)]
             raw = ("\n".join(lines) + "\n").encode("utf-8")
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(raw)
@@ -188,7 +201,8 @@ def ingest_edgar(store, offline=False, extra_pages=3):
             store.edge(f"issuer:{cik}", "exposed_to", f"theme:{t}", weight=0.5, confidence=0.6, source_doc="analyst_prior")
     store.x("INSERT OR IGNORE INTO docs VALUES(?,?,?,?,?,?,?,?,?)", rows, many=True)
     # typed-event edges for credit-relevant 8-Ks in the last 2 years (keeps the graph readable)
-    for d in store.q("SELECT * FROM docs WHERE source='edgar_8k' AND valid_time>=date('now','-730 day')"):
+    cut_2y = (pd.Timestamp.today().normalize() - pd.Timedelta(days=730)).strftime("%Y-%m-%d")
+    for d in store.q("SELECT * FROM docs WHERE source='edgar_8k' AND valid_time>=?", (cut_2y,)):
         for i in d["items"].split(","):
             ev = ITEM_EVENTS.get(i.strip())
             if ev and ev not in ("earnings_release", "material_agreement"):

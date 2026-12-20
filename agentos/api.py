@@ -1,15 +1,16 @@
 """FastAPI service: trigger cycles (background), browse trace, KG, trials, signals; human approval gate."""
-import json, os, threading, time, uuid
+import hmac, json, os, threading, time, uuid
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import research as R
-from .agents import agency_report, build_trade_memo, live_signals, market_snapshot, run_cycle, theme_pressure, value_trap_audit
+from .agents import (agency_report, build_trade_memo, ledger_summary, live_signals, market_snapshot,
+                     record_live_ledger, run_cycle, theme_pressure, value_trap_audit)
 from .llm import LLM
 from .store import Store, now
 
@@ -20,6 +21,7 @@ if DB_URL and DB_URL.startswith("postgresql"):
     store = PostgresStore(DB_URL)
 else:
     store = Store(DB)
+store.recover_orphaned_runs()
 app = FastAPI(title="Fixed-Income Agentic OS")
 # Reject requests addressed to any other host name: blocks DNS-rebinding pages from driving the local API.
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=os.environ.get("AGENTOS_ALLOWED_HOSTS", "127.0.0.1,localhost").split(","))
@@ -36,9 +38,33 @@ def _rbac_tokens():
     return out
 
 
+def _match_token(tokens, presented):
+    """Constant-time token comparison across configured RBAC tokens."""
+    if not presented:
+        return None
+    matched = None
+    for secret, ident in tokens.items():
+        if hmac.compare_digest(secret.encode("utf-8"), presented.encode("utf-8")):
+            matched = ident
+    return matched
+
+
+def _resolve_actor(request: Request, submitted_reviewer: str):
+    """Bind audit actor identity to authenticated RBAC principal when RBAC is enabled (prevents spoofing)."""
+    authed = getattr(request.state, "user", None)
+    supplied = (submitted_reviewer or "").strip()
+    if authed:
+        if supplied and supplied != authed:
+            raise HTTPException(403, f"reviewer '{supplied}' does not match authenticated user '{authed}'")
+        return authed
+    if not supplied:
+        raise HTTPException(422, "reviewer is required")
+    return supplied
+
+
 @app.middleware("http")
 async def security_middleware(request, call_next):
-    """Enforce same-site JSON writes + optional RBAC bearer token auth when AGENTOS_API_TOKENS is configured."""
+    """Enforce same-site JSON writes + optional RBAC bearer token auth + security headers."""
     if request.method not in ("GET", "HEAD", "OPTIONS"):
         json_body = request.headers.get("content-type", "").split(";")[0].strip().lower() == "application/json"
         if not json_body or request.headers.get("sec-fetch-site") == "cross-site":
@@ -47,7 +73,7 @@ async def security_middleware(request, call_next):
     if tokens and request.url.path.startswith("/api/"):
         auth = request.headers.get("authorization", "")
         tok = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
-        ident = tokens.get(tok)
+        ident = _match_token(tokens, tok)
         if not ident:
             return JSONResponse({"detail": "valid Bearer token required"}, status_code=401)
         role = ident["role"]
@@ -59,7 +85,13 @@ async def security_middleware(request, call_next):
                 return JSONResponse({"detail": "reviewer or admin role required for write actions"}, status_code=403)
         request.state.user = ident["user"]
         request.state.role = role
-    return await call_next(request)
+    resp = await call_next(request)
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    if request.url.path.startswith("/api/"):
+        resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
@@ -75,7 +107,7 @@ class CycleReq(BaseModel):
 
 
 class Review(BaseModel):
-    reviewer: str = Field(max_length=120)
+    reviewer: str = Field("", max_length=120)
     decision: str  # approve | reject
     note: str = Field("", max_length=4000)
 
@@ -141,47 +173,60 @@ def trials(status: str | None = None):
 
 
 @app.post("/api/trials/{trial_id}/review")
-def review(trial_id: int, rv: Review):
+def review(trial_id: int, rv: Review, request: Request):
     """Human gate: only a named reviewer can move pending_approval -> approved/rejected_by_human."""
-    if rv.decision not in ("approve", "reject") or not rv.reviewer.strip():
-        raise HTTPException(422, "decision must be approve|reject and reviewer is required")
+    actor = _resolve_actor(request, rv.reviewer)
+    if rv.decision not in ("approve", "reject"):
+        raise HTTPException(422, "decision must be approve|reject")
     if rv.decision == "reject" and not rv.note.strip():
         raise HTTPException(422, "a rejection needs a note")
     status = "approved" if rv.decision == "approve" else "rejected_by_human"
     # compare-and-set: of two simultaneous reviews exactly one wins; the other gets 409
     if not store.update("UPDATE trials SET status=?, reviewer=? WHERE id=? AND status='pending_approval'",
-                        (status, f"{rv.reviewer.strip()} @ {now()}: {rv.note}", trial_id)):
+                        (status, f"{actor} @ {now()}: {rv.note}", trial_id)):
         t = store.q("SELECT status FROM trials WHERE id=?", (trial_id,))
         if not t:
             raise HTTPException(404)
         raise HTTPException(409, f"trial is {t[0]['status']}, not pending_approval")
-    store.audit("human", rv.reviewer, "review", {"trial_id": trial_id, "status": status, "note": rv.note})
-    return {"trial_id": trial_id, "status": status}
+    store.audit("human", actor, "review", {"trial_id": trial_id, "status": status, "note": rv.note})
+    return {"trial_id": trial_id, "status": status, "reviewer": actor}
 
 
 class RevokeReq(BaseModel):
-    reviewer: str = Field(max_length=120)
+    reviewer: str = Field("", max_length=120)
     reason: str = Field(max_length=4000)
 
 
 @app.post("/api/trials/{trial_id}/revoke")
-def revoke(trial_id: int, req: RevokeReq):
+def revoke(trial_id: int, req: RevokeReq, request: Request):
     """Revocable approval gate: moves an approved signal -> revoked with named reviewer & mandatory reason."""
-    if not req.reviewer.strip() or not req.reason.strip():
-        raise HTTPException(422, "reviewer and reason are required to revoke an approval")
+    actor = _resolve_actor(request, req.reviewer)
+    if not req.reason.strip():
+        raise HTTPException(422, "reason is required to revoke an approval")
     if not store.update("UPDATE trials SET status='revoked', reviewer=? WHERE id=? AND status='approved'",
-                        (f"REVOKED by {req.reviewer.strip()} @ {now()}: {req.reason}", trial_id)):
+                        (f"REVOKED by {actor} @ {now()}: {req.reason}", trial_id)):
         t = store.q("SELECT status FROM trials WHERE id=?", (trial_id,))
         if not t:
             raise HTTPException(404)
         raise HTTPException(409, f"trial is {t[0]['status']}, not approved")
-    store.audit("human", req.reviewer, "revoke", {"trial_id": trial_id, "reason": req.reason})
-    return {"trial_id": trial_id, "status": "revoked"}
+    store.audit("human", actor, "revoke", {"trial_id": trial_id, "reason": req.reason})
+    return {"trial_id": trial_id, "status": "revoked", "reviewer": actor}
 
 
 @app.get("/api/audit/verify")
 def verify_audit():
     return store.verify_audit_chain()
+
+
+@app.get("/api/ledger")
+def get_ledger(limit: int = 100):
+    return ledger_summary(store, limit=max(1, min(limit, 500)))
+
+
+@app.post("/api/ledger/mark")
+def mark_ledger():
+    res = record_live_ledger(store, R.Frame(store))
+    return {**res, **ledger_summary(store, limit=50)}
 
 
 @app.get("/api/memos")
@@ -208,20 +253,21 @@ def create_memo(req: MemoBuildReq):
 
 
 @app.post("/api/memos/{memo_id}/review")
-def review_memo(memo_id: int, rv: Review):
-    if rv.decision not in ("approve", "reject") or not rv.reviewer.strip():
-        raise HTTPException(422, "decision must be approve|reject and reviewer is required")
+def review_memo(memo_id: int, rv: Review, request: Request):
+    actor = _resolve_actor(request, rv.reviewer)
+    if rv.decision not in ("approve", "reject"):
+        raise HTTPException(422, "decision must be approve|reject")
     if rv.decision == "reject" and not rv.note.strip():
         raise HTTPException(422, "a rejection needs a note")
     status = "approved" if rv.decision == "approve" else "rejected_by_human"
     if not store.update("UPDATE trade_memos SET status=?, reviewer=? WHERE id=? AND status='pending_approval'",
-                        (status, f"{rv.reviewer.strip()} @ {now()}: {rv.note}", memo_id)):
+                        (status, f"{actor} @ {now()}: {rv.note}", memo_id)):
         m = store.q("SELECT status FROM trade_memos WHERE id=?", (memo_id,))
         if not m:
             raise HTTPException(404)
         raise HTTPException(409, f"memo is {m[0]['status']}, not pending_approval")
-    store.audit("human", rv.reviewer, "memo_review", {"memo_id": memo_id, "status": status, "note": rv.note})
-    return {"memo_id": memo_id, "status": status}
+    store.audit("human", actor, "memo_review", {"memo_id": memo_id, "status": status, "note": rv.note})
+    return {"memo_id": memo_id, "status": status, "reviewer": actor}
 
 
 @app.get("/api/value-trap")

@@ -1,8 +1,12 @@
 """Cross-sectional issuer & bond alpha engine (100% real historical & live market data).
 
 Four institutional HY/IG cross-sectional alpha sleeves:
-1. Equity-to-Credit / Merton Lead-Lag: Real daily equity returns, vol spikes & 252d drawdowns of
-   listed parent tickers (`issuer_ref`) compared against their bonds' live YTW spreads & XBRL leverage.
+1. Black-Scholes-Merton (1974) / KMV Structural Credit Solver: Solves the coupled BSM option equations
+   using real equity market cap (live price * PIT SEC XBRL shares outstanding), 60d realized equity
+   volatility, PIT XBRL default point (ST Debt + 0.5 * LT Debt), and 1Y UST risk-free rate to derive
+   implied asset value (V_A), asset volatility (sigma_A), Distance-to-Default (DD), 1Y risk-neutral PD,
+   and Merton implied credit spread vs live bond YTW spread. Issuers missing XBRL debt/shares fall back
+   transparently with `model="equity_stress_proxy"`.
 2. Cheap/Rich Curve RV: Bond YTW spread vs (sector, rating_tier, duration_bucket) peer median,
    excluding call-constrained bonds and clearing realistic cash-bond bid-ask costs.
 3. Forced-Flow & Rebalance Alpha: Active Fallen Angels (FALN/ANGL), daily ETF par-flow imbalances,
@@ -11,6 +15,7 @@ Four institutional HY/IG cross-sectional alpha sleeves:
    8-K distress / negative news flags.
 """
 import math
+from statistics import NormalDist
 
 import numpy as np
 import pandas as pd
@@ -26,24 +31,71 @@ CREATE INDEX IF NOT EXISTS eq_hist_td ON equity_price_hist(ticker, date);
 """
 
 
+def solve_merton_bsm(equity_val, equity_vol, debt_barrier, r=0.04, T=1.0, lgd=0.60, max_iter=80, tol=1e-8):
+    """Exact Black-Scholes-Merton (1974) coupled equation solver (Moody's KMV structural credit model).
+
+    Solves:
+      E       = V_A * N(d1) - D * exp(-r*T) * N(d2)
+      sigma_E = (V_A / E) * N(d1) * sigma_A
+
+    Returns dict with asset_value, asset_vol, distance_to_default, pd_1y_pct, merton_implied_spread_bp,
+    or None if inputs are non-positive.
+    """
+    E = float(equity_val or 0.0)
+    sig_e = float(equity_vol or 0.0)
+    D = float(debt_barrier or 0.0)
+    if E <= 0.0 or sig_e <= 0.0 or D <= 0.0 or T <= 0.0:
+        return None
+    nd = NormalDist()
+    disc_D = D * math.exp(-r * T)
+    sqrt_T = math.sqrt(T)
+    V = E + disc_D
+    sig_a = max(0.01, min(3.0, sig_e * E / V))
+    converged = False
+    for _ in range(max_iter):
+        d1 = (math.log(V / D) + (r + 0.5 * sig_a * sig_a) * T) / (sig_a * sqrt_T)
+        d2 = d1 - sig_a * sqrt_T
+        nd1 = max(1e-7, nd.cdf(d1))
+        nd2 = nd.cdf(d2)
+        V_new = max(E * 1.0001, (E + disc_D * nd2) / nd1)
+        sig_new = max(0.01, min(3.0, sig_e * E / (V_new * nd1)))
+        if abs(V_new - V) / V < tol and abs(sig_new - sig_a) < tol:
+            V, sig_a, converged = V_new, sig_new, True
+            break
+        V, sig_a = V_new, sig_new
+    d1 = (math.log(V / D) + (r + 0.5 * sig_a * sig_a) * T) / (sig_a * sqrt_T)
+    dd = d1 - sig_a * sqrt_T  # Distance-to-Default = d2 = (ln(V/D) + (r - 0.5*sigma_A^2)*T) / (sigma_A*sqrt(T))
+    pd_1y = nd.cdf(-dd)
+    # Risk-neutral 1Y credit spread: s = -(1/T) * ln(1 - LGD * PD)
+    spread_bp = -(1.0 / T) * math.log(max(1e-9, 1.0 - lgd * pd_1y)) * 10000.0
+    return {
+        "asset_value": V,
+        "asset_vol_pct": round(sig_a * 100.0, 2),
+        "distance_to_default": round(dd, 2),
+        "pd_1y_pct": round(pd_1y * 100.0, 3),
+        "merton_implied_spread_bp": round(min(spread_bp, 5000.0), 1),
+        "converged": converged,
+    }
+
+
 def _top_linked_tickers(store, limit=60):
-    if not store.q("SELECT name FROM sqlite_master WHERE type='table' AND name='issuer_ref'"):
+    if not store.has_table("issuer_ref"):
         return []
     rows = store.q(
         "SELECT ticker, cik, max(cls) cls, sum(hy_mv+ig_mv) mv FROM issuer_ref "
         "WHERE ticker IS NOT NULL AND ticker!='' AND cik IS NOT NULL "
         "GROUP BY ticker ORDER BY mv DESC LIMIT ?", (int(limit),))
-    # Skip tickers with slashes/spaces that yfinance handles differently unless normalized
     return [(r["ticker"].upper().replace("/", "-"), int(r["cik"]), r["cls"]) for r in rows]
 
 
 def ingest_equity_history(store, offline=False, limit=60):
     """Download real historical daily equity prices (last 2y+) for top linked HY/IG issuer parent tickers."""
-    store.db.executescript(SCHEMA)
+    store.executescript(SCHEMA)
     edir = SNAP / "equity"
     edir.mkdir(parents=True, exist_ok=True)
     items = _top_linked_tickers(store, limit=limit)
     tickers = [t for t, _, _ in items]
+    dl_error = None
     if not offline and tickers:
         try:
             import yfinance as yf
@@ -62,8 +114,8 @@ def ingest_equity_history(store, offline=False, limit=60):
                             sub.to_csv(edir / f"{t}.csv")
                     except (KeyError, TypeError):
                         continue
-        except Exception:
-            pass
+        except Exception as e:
+            dl_error = f"{type(e).__name__}: {e}"
     loaded = 0
     for p in sorted(edir.glob("*.csv")):
         t = p.stem.upper()
@@ -75,18 +127,27 @@ def ingest_equity_history(store, offline=False, limit=60):
                   float(r.adj_close), float(r.volume) if pd.notna(r.volume) else None)
                  for r in df.itertuples()], many=True)
         loaded += 1
-    return {"tickers_loaded": loaded}
+    out = {"tickers_loaded": loaded}
+    if dl_error:
+        out["download_warning"] = dl_error
+    return out
+
+
+def _risk_free_rate(store):
+    """Latest 1Y UST yield (DGS1) in decimal; fallback 4.0%."""
+    rows = store.q("SELECT value FROM series WHERE sid='DGS1' ORDER BY date DESC LIMIT 1")
+    if rows and rows[0]["value"] is not None:
+        return max(0.0, float(rows[0]["value"]) / 100.0)
+    return 0.04
 
 
 def merton_signals(store, top=12):
-    """Equity-to-Credit / Merton Lead-Lag screen on real equity & bond YTW spread data."""
-    store.db.executescript(SCHEMA)
-    if not store.q("SELECT name FROM sqlite_master WHERE type='table' AND name='issuer_ref'"):
+    """Black-Scholes-Merton (1974) structural credit & equity-to-credit divergence screen on real data."""
+    store.executescript(SCHEMA)
+    if not store.has_table("issuer_ref"):
         return {"note": "no issuer_ref table"}
-    has_sp = store.q("SELECT name FROM sqlite_master WHERE type='table' AND name='bond_spread_hist'")
-    if not has_sp:
+    if not store.has_table("bond_spread_hist"):
         return {"note": "no bond_spread_hist table"}
-    # Latest spread per issuer cusip6 across HY/IG funds
     sp_rows = store.q(
         "SELECT substr(b.cusip,1,6) cusip6, avg(b.spread_bp) spread_bp, avg(b.ytw) ytw, avg(b.price) price, "
         "max(b.asof) asof, count(DISTINCT b.cusip) n_bonds "
@@ -96,18 +157,21 @@ def merton_signals(store, top=12):
         return {"note": "no bond_spread_hist rows"}
     sp_by_c6 = {r["cusip6"]: r for r in sp_rows}
     refs = store.q("SELECT cusip6, ticker, cik, name, cls, sector FROM issuer_ref WHERE ticker IS NOT NULL AND cik IS NOT NULL")
+    rf = _risk_free_rate(store)
     from . import fundamentals as FN
     records = []
     seen_tickers = set()
+    bsm_count = 0
     for r in refs:
         t = r["ticker"].upper().replace("/", "-")
         if t in seen_tickers or r["cusip6"] not in sp_by_c6:
             continue
-        eq = store.q("SELECT date, adj_close FROM equity_price_hist WHERE ticker=? ORDER BY date", (t,))
+        eq = store.q("SELECT date, close, adj_close FROM equity_price_hist WHERE ticker=? ORDER BY date", (t,))
         if len(eq) < 65:
             continue
         seen_tickers.add(t)
         s = pd.Series([x["adj_close"] for x in eq], index=[x["date"] for x in eq], dtype=float)
+        spot_px = float(eq[-1]["close"] or eq[-1]["adj_close"])
         ret = s.pct_change().dropna()
         ret_5d = float((s.iloc[-1] / s.iloc[-6] - 1.0) * 100.0)
         ret_20d = float((s.iloc[-1] / s.iloc[-21] - 1.0) * 100.0)
@@ -117,28 +181,77 @@ def merton_signals(store, top=12):
         vol_ratio = round(vol_20 / vol_60, 2) if vol_60 > 0 else 1.0
         dd_252 = float((s.iloc[-1] / s.tail(252).max() - 1.0) * 100.0)
         sp = sp_by_c6[r["cusip6"]]
-        fn = FN.fundamentals_as_of(store, r["cik"]) or {}
-        # Divergence score: negative = equity stress not yet in tight credit spreads; positive = equity strength vs wide spreads
         spread_bp = float(sp["spread_bp"])
-        # Normalized: positive score = bullish credit catch-up, negative = bearish Merton warning
-        merton_score = round(0.5 * ret_60d + 0.5 * ret_20d - 15.0 * max(0.0, vol_ratio - 1.0) + 0.3 * dd_252, 2)
+        fn = FN.fundamentals_as_of(store, r["cik"], as_of=s.index[-1]) or {}
+
+        # Solve Black-Scholes-Merton (1974) when PIT XBRL shares & debt barrier are available
+        bsm = None
+        shares = fn.get("shares_out")
+        tot_debt_mm = fn.get("total_debt_mm")
+        st_debt_mm = fn.get("st_debt_mm")
+        if shares and tot_debt_mm and tot_debt_mm > 0 and vol_60 > 0:
+            eq_cap = spot_px * float(shares)
+            tot_debt = float(tot_debt_mm) * 1e6
+            if st_debt_mm is not None and st_debt_mm >= 0:
+                lt_debt = max(0.0, tot_debt - float(st_debt_mm) * 1e6)
+                barrier = float(st_debt_mm) * 1e6 + 0.5 * lt_debt  # KMV default point: ST + 0.5 * LT
+            else:
+                barrier = 0.75 * tot_debt
+            bsm = solve_merton_bsm(eq_cap, vol_60 / 100.0, barrier, r=rf, T=1.0)
+
+        if bsm:
+            bsm_count += 1
+            model_name = "bsm_merton_1974"
+            gap_bp = round(bsm["merton_implied_spread_bp"] - spread_bp, 1)
+            # Negative score = bearish credit warning (low DD or Merton spread wider than bond spread)
+            # Positive score = bullish credit catch-up (high DD + bond spread wider than Merton implied spread)
+            merton_score = round(-gap_bp / 10.0 + (bsm["distance_to_default"] - 3.0) * 5.0, 2)
+        else:
+            model_name = "equity_stress_proxy"
+            gap_bp = None
+            merton_score = round(0.5 * ret_60d + 0.5 * ret_20d - 15.0 * max(0.0, vol_ratio - 1.0) + 0.3 * dd_252, 2)
+
         records.append({
             "ticker": t, "cik": r["cik"], "name": r["name"], "cls": r["cls"], "sector": r["sector"],
+            "model": model_name,
             "eq_as_of": s.index[-1], "eq_ret_5d_pct": round(ret_5d, 2), "eq_ret_20d_pct": round(ret_20d, 2),
             "eq_ret_60d_pct": round(ret_60d, 2), "eq_vol_20d_pct": round(vol_20, 1),
-            "vol_ratio_20_60": vol_ratio, "eq_dd_252d_pct": round(dd_252, 1),
+            "eq_vol_60d_pct": round(vol_60, 1), "vol_ratio_20_60": vol_ratio, "eq_dd_252d_pct": round(dd_252, 1),
             "bond_spread_bp": round(spread_bp, 1), "bond_ytw_pct": round(float(sp["ytw"]), 2) if sp["ytw"] else None,
             "net_leverage": fn.get("net_leverage"), "interest_coverage": fn.get("interest_coverage"),
+            "distance_to_default": bsm["distance_to_default"] if bsm else None,
+            "pd_1y_pct": bsm["pd_1y_pct"] if bsm else None,
+            "asset_vol_pct": bsm["asset_vol_pct"] if bsm else None,
+            "merton_implied_spread_bp": bsm["merton_implied_spread_bp"] if bsm else None,
+            "merton_gap_bp": gap_bp,
             "merton_score": merton_score,
         })
     if not records:
         return {"note": "no overlapping equity + bond spread records; run ingest --only equity"}
     df = pd.DataFrame(records)
     clean = lambda z: [{k: (None if pd.isna(v) else v) for k, v in rec.items()} for rec in z.to_dict("records")]
-    bearish = df[(df["eq_ret_20d_pct"] < -5.0) | (df["vol_ratio_20_60"] > 1.2) | (df["eq_dd_252d_pct"] < -20.0)].nsmallest(top, "merton_score")
-    bullish = df[(df["eq_ret_60d_pct"] > 5.0) & (df["bond_spread_bp"] > 150.0)].nlargest(top, "merton_score")
+    bearish_mask = (
+        ((df["model"] == "bsm_merton_1974") & ((df["distance_to_default"] < 2.5) | (df["merton_gap_bp"] > 50.0)))
+        | (df["eq_ret_20d_pct"] < -5.0)
+        | (df["vol_ratio_20_60"] > 1.2)
+        | (df["eq_dd_252d_pct"] < -20.0)
+    )
+    bullish_mask = (
+        ((df["model"] == "bsm_merton_1974") & (df["distance_to_default"] > 3.5) & (df["merton_gap_bp"] < -50.0) & (df["bond_spread_bp"] > 150.0))
+        | ((df["model"] == "equity_stress_proxy") & (df["eq_ret_60d_pct"] > 5.0) & (df["bond_spread_bp"] > 150.0))
+    )
+    df["_is_bsm"] = (df["model"] == "bsm_merton_1974").astype(int)
+    bearish = (df[bearish_mask]
+               .sort_values(["_is_bsm", "distance_to_default", "merton_score"], ascending=[False, True, True], na_position="last")
+               .drop(columns=["_is_bsm"]).head(top))
+    bullish = (df[bullish_mask]
+               .sort_values(["_is_bsm", "merton_score"], ascending=[False, False], na_position="last")
+               .drop(columns=["_is_bsm"]).head(top))
     return {
         "issuers_scored": len(df),
+        "bsm_merton_solved": bsm_count,
+        "equity_proxy_fallback": len(df) - bsm_count,
+        "risk_free_rate_pct": round(rf * 100.0, 2),
         "bearish_merton_warnings": clean(bearish),
         "bullish_credit_catchup": clean(bullish),
     }
@@ -157,14 +270,12 @@ def _dur_bucket(d):
 def curve_rv_screen(store, fund="HYG", tc_bp=45.0, top=12):
     """Cheap/Rich Curve RV: bond YTW spread vs (sector, rating_tier, duration_bucket) peer median,
     excluding call-constrained bonds and clearing realistic round-trip cash bid-ask `tc_bp`."""
-    has_sp = store.q("SELECT name FROM sqlite_master WHERE type='table' AND name='bond_spread_hist'")
-    if not has_sp:
+    if not store.has_table("bond_spread_hist"):
         return {"note": "no bond_spread_hist"}
     asof = store.q("SELECT max(asof) d FROM bond_spread_hist WHERE fund=?", (fund,))[0]["d"]
     if not asof:
         return {"note": f"no bond_spread_hist for {fund}"}
-    has_rt = store.q("SELECT name FROM sqlite_master WHERE type='table' AND name='bond_rating_tier'")
-    if has_rt:
+    if store.has_table("bond_rating_tier"):
         rows = store.q(
             "SELECT b.cusip, b.issuer, b.sector, b.price, b.ytw, b.duration, b.mod_duration, "
             "b.spread_bp, b.call_risk, b.is_144a, b.effective_date, coalesce(r.tier, 'UNRATED') tier "
@@ -181,7 +292,6 @@ def curve_rv_screen(store, fund="HYG", tc_bp=45.0, top=12):
         return {"note": f"no non-callable bonds for {fund} on {asof}"}
     df = pd.DataFrame(rows)
     df["dur_bucket"] = df["duration"].map(_dur_bucket)
-    # Peer median by (sector, tier, dur_bucket) when n>=5, else (sector, dur_bucket)
     g3 = df.groupby(["sector", "tier", "dur_bucket"])["spread_bp"]
     g2 = df.groupby(["sector", "dur_bucket"])["spread_bp"]
     fair = np.where(g3.transform("size") >= 5, g3.transform("median"), g2.transform("median"))
@@ -201,7 +311,7 @@ def curve_rv_screen(store, fund="HYG", tc_bp=45.0, top=12):
 
 
 def alpha_radar(store, fund="HYG"):
-    """Unified cross-sectional alpha radar across Merton lead-lag, curve RV, forced flows, and fundamentals."""
+    """Unified cross-sectional alpha radar across BSM Merton structural credit, curve RV, forced flows, and fundamentals."""
     from . import etf, fundamentals, ratings
     pd_hy = store.q("SELECT date, value FROM series WHERE sid='PD_HY_CORP' ORDER BY date DESC LIMIT 52")
     pd_z = None

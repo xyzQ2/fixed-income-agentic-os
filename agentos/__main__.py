@@ -13,7 +13,7 @@ from .llm import LLM
 from .store import Store
 
 p = argparse.ArgumentParser(prog="agentos")
-p.add_argument("cmd", choices=["ingest", "cycle", "reevaluate", "serve", "agency", "schedule", "verify-audit", "migrate-pg"])
+p.add_argument("cmd", choices=["ingest", "cycle", "reevaluate", "serve", "agency", "schedule", "verify-audit", "migrate-pg", "ledger"])
 p.add_argument("--reason", help="reevaluate: why the evaluation pipeline changed")
 p.add_argument("--offline", action="store_true", help="use data snapshots only")
 p.add_argument("--only", choices=["fred", "rates", "etf", "finra", "dtcc", "nport", "refdata", "ratings", "fundamentals", "social", "equity"],
@@ -35,11 +35,20 @@ p.add_argument("--minute", type=int, default=0)
 a = p.parse_args()
 db = os.environ.get("AGENTOS_DB", os.path.join(os.path.dirname(__file__), "..", "data", "agentos.db"))
 
+
+def _open_store():
+    url = os.environ.get("AGENTOS_DB_URL")
+    if url and url.startswith("postgresql"):
+        from .storage_pg import PostgresStore
+        return PostgresStore(url)
+    return Store(db)
+
+
 if a.cmd == "serve":
     import uvicorn
     uvicorn.run("agentos.api:app", host="127.0.0.1", port=a.port)
 elif a.cmd == "ingest":
-    s = Store(db)
+    s = _open_store()
     if a.only == "fred":
         from .data import ingest_fred
         print({"fred_series": ingest_fred(s, offline=a.offline)})
@@ -54,11 +63,11 @@ elif a.cmd == "ingest":
         print({"finra": ingest_finra(s, offline=a.offline)})
     elif a.only == "dtcc":
         from .credit import SCHEMA, ingest_dtcc
-        s.db.executescript(SCHEMA)
+        s.executescript(SCHEMA)
         print({"dtcc": ingest_dtcc(s, offline=a.offline)})
     elif a.only == "nport":
         from .credit import SCHEMA, ingest_nport
-        s.db.executescript(SCHEMA)
+        s.executescript(SCHEMA)
         print({"nport": ingest_nport(s, offline=a.offline)})
     elif a.only == "refdata":
         from .refdata import ingest_refdata
@@ -78,7 +87,13 @@ elif a.cmd == "ingest":
     else:
         print(ingest_all(s, offline=a.offline))
 elif a.cmd == "verify-audit":
-    print(json.dumps(Store(db).verify_audit_chain(), indent=2))
+    print(json.dumps(_open_store().verify_audit_chain(), indent=2))
+elif a.cmd == "ledger":
+    from .agents import ledger_summary, record_live_ledger
+    from . import research as R
+    s = _open_store()
+    res = record_live_ledger(s, R.Frame(s))
+    print(json.dumps({**res, **ledger_summary(s, limit=50)}, indent=2))
 elif a.cmd == "migrate-pg":
     if not a.pg_url:
         p.error("migrate-pg needs --pg-url")
@@ -101,17 +116,17 @@ elif a.cmd == "schedule":
     else:
         print(json.dumps(S.uninstall(), indent=2))
 elif a.cmd == "cycle":
-    s = Store(db)
+    s = _open_store()
     rid = run_cycle(s, LLM(), submissions=a.submissions, docs=a.docs, offline=a.offline, pod=a.pod)
     r = s.q("SELECT status, usage, summary FROM runs WHERE id=?", (rid,))[0]
     print(f"run {rid}: {r['status']}\nusage {r['usage']}\n\n{r['summary'] or '(no brief)'}")
 elif a.cmd == "reevaluate":
     if not a.reason:
         p.error("reevaluate needs --reason")
-    s = Store(db)
+    s = _open_store()
     rid = reevaluate(s, LLM(), a.reason)
     print(f"run {rid}: {s.q('SELECT status FROM runs WHERE id=?', (rid,))[0]['status']}")
     for t in s.q("SELECT id, status, verdict FROM trials WHERE kind='submitted' ORDER BY id"):
         print(t["id"], t["status"], t["verdict"])
 else:
-    print(json.dumps(agency_report(Store(db), a.run), indent=2))
+    print(json.dumps(agency_report(_open_store(), a.run), indent=2))

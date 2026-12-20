@@ -118,7 +118,7 @@ def classify_funds(fund_set):
 
 def compute_etf_ratings(store):
     """Build daily ETF-implied rating tiers from etf_hold across all available snapshot dates."""
-    store.db.executescript(SCHEMA)
+    store.executescript(SCHEMA)
     rows = store.q(
         "SELECT asof, cusip, issuer, fund FROM etf_hold "
         "WHERE cusip IS NOT NULL AND length(cusip)>=9 AND coalesce(value,0)>0 "
@@ -178,7 +178,7 @@ def detect_rating_transitions(store):
     """Detect daily CUSIP-level rating bucket transitions across consecutive snapshots and link them to the KG.
     Only fires a transition when both the old and new tier's ETF families were ingested on both dates,
     preventing false migrations when a new ETF (e.g. HYBB) is first added to the universe."""
-    store.db.executescript(SCHEMA)
+    store.executescript(SCHEMA)
     rows = store.q("SELECT asof, cusip, cusip6, issuer, tier, is_fallen_angel FROM bond_rating_tier ORDER BY cusip, asof")
     if not rows:
         return {"transitions": 0}
@@ -186,7 +186,7 @@ def detect_rating_transitions(store):
     for r in store.q("SELECT DISTINCT asof, fund FROM etf_hold"):
         funds_on.setdefault(r["asof"], set()).add(r["fund"])
     # Map cusip6 -> issuer:{cik} when issuer_ref exists
-    has_ref = store.q("SELECT name FROM sqlite_master WHERE type='table' AND name='issuer_ref'")
+    has_ref = store.has_table("issuer_ref")
     c6_to_cik = ({r["cusip6"]: r["cik"] for r in store.q("SELECT cusip6, cik FROM issuer_ref WHERE cik IS NOT NULL")}
                  if has_ref else {})
     store.x("DELETE FROM rating_transition")
@@ -273,7 +273,7 @@ def parse_nrsro_xml(raw, agency=None):
 
 def ingest_nrsro_dir(store, directory=None):
     """Ingest any SEC Rule 17g-7(b) ROCR XML or ZIP files dropped into data/snapshots/nrsro/."""
-    store.db.executescript(SCHEMA)
+    store.executescript(SCHEMA)
     d = Path(directory) if directory else (SNAP / "nrsro")
     if not d.exists():
         return {"files": 0, "rows": 0}
@@ -307,7 +307,7 @@ def ingest_ratings(store, offline=False):
 # ---------------------------------------------------------------- analytics for agents & API
 def rating_summary(store, top_fa=20):
     """Latest complete ETF-implied rating bucket distribution, active Fallen Angels, and recent transitions."""
-    store.db.executescript(SCHEMA)
+    store.executescript(SCHEMA)
     # Pick the latest date with the broadest coverage among the last 3 snapshot dates
     cand = store.q(
         "SELECT asof, count(*) n FROM bond_rating_tier GROUP BY asof ORDER BY asof DESC LIMIT 3")
