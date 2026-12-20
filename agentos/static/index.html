@@ -241,6 +241,8 @@
     <section id="signals" hidden>
       <div class="panel"><header><h2>Hypothesis signals today</h2><small>Approved and awaiting review</small></header>
         <div class="scroll"><table id="sigtab"></table></div></div>
+      <div class="panel"><header><h2>Forward live signal ledger</h2><small id="ledmeta">Immutable out-of-time paper-trading calls marked to subsequent closes</small></header>
+        <div class="scroll"><table id="ledtab"></table></div></div>
       <div class="cols">
         <div class="panel"><header><h2>Market snapshot</h2><small>FRED, Treasury.gov, NY Fed, OFR FSI, DTCC, TRACE, ETFs; daily</small></header><div class="scroll"><table id="mkttab"></table></div></div>
         <div class="panel"><header><h2>Theme pressure, last 14 days</h2><small>Typed news events, live only</small></header><div class="scroll"><table id="themetab"></table></div></div>
@@ -257,7 +259,7 @@
           <div class="scroll"><table id="ratetab"></table></div></div>
       </div>
       <div class="cols">
-        <div class="panel"><header><h2>Merton equity-to-credit divergence</h2><small id="mertmeta">Listed parent equity returns &amp; vol vs bond YTW spreads</small></header>
+        <div class="panel"><header><h2>Black-Scholes-Merton (1974) structural credit</h2><small id="mertmeta">Coupled BSM Distance-to-Default &amp; implied spread vs bond YTW spreads</small></header>
           <div class="scroll"><table id="merttab"></table></div></div>
         <div class="panel"><header><h2>Cheap HYG curve RV (net of 45 bp bid-ask)</h2><small id="rvmeta">Non-callable bonds vs sector · rating · duration median</small></header>
           <div class="scroll"><table id="rvtab"></table></div></div>
@@ -636,12 +638,18 @@ const zbar = z => {
 };
 async function signals() {
   context();
-  const s = await get("/api/signals");
+  const [s, led] = await Promise.all([get("/api/signals"), get("/api/ledger?limit=25")]);
   $("#sigtab").innerHTML = `<thead><tr><th>#</th><th>Hypothesis</th><th>Status</th><th class="num">Signal today (z vs history)</th><th>What it implies</th><th>Trade idea</th><th class="num">Holdout IC</th><th class="num">Holdout spread (bp)</th></tr></thead><tbody>` +
     (s.signals.length ? s.signals.map(x => `<tr><td class="id">${x.trial_id}</td><td class="spec">${specLine(x.spec)}</td><td>${status(x.status)}</td>
       <td class="num">${plus(x.signal_z_hist, 2)}${zbar(x.signal_z_hist)}</td><td>${esc(String(x.implied || "").replace(/^(\w+)/, m => ser(m)).replace(/(\d+)bd/, "$1 business days"))}</td>
       <td>${esc(x.trade_idea || "")}</td><td class="num">${n(x.oos_ic, 3)}</td><td class="num">${signed(x.oos_spread_bp, 1)}</td></tr>`).join("")
       : `<tr><td colspan="8" class="empty">No approved or pending hypotheses yet. Signals appear here once a hypothesis passes the evaluator.</td></tr>`) + "</tbody>";
+  const ls = led.summary || {};
+  $("#ledmeta").textContent = `${ls.total_calls || 0} calls logged · ${ls.matured_active_calls || 0} matured · cum net ${plus(ls.cum_net_ret_bp || 0, 1)} bp`;
+  $("#ledtab").innerHTML = tbl((led.entries || []).slice(0, 10).map(r => ({...r, dir: r.position > 0 ? "+1" : r.position < 0 ? "-1" : "0 (flat)"})),
+    [["date", "Date"], ["trial_id", "Trial #", "num"], ["target", "Target"], ["dir", "Pos"],
+     ["signal_z", "Signal z", "num"], ["target_level", "Entry lvl", "num"], ["net_ret_bp", "Realized net bp", "num"], ["status", "Status"]],
+    "No forward live calls logged yet. Run `python3 -m agentos ledger`.");
   $("#mkttab").innerHTML = `<thead><tr><th>Series</th><th class="num">Last</th><th class="num">20-day change</th><th class="num">z vs 1 year</th></tr></thead><tbody>` +
     Object.entries(s.market).map(([k, v]) => `<tr><td>${esc(ser(k))} <span class="muted">${esc(k)}</span></td><td class="num">${n(v.last)}</td>
       <td class="num">${v.chg_20d_pts != null ? `${plus(v.chg_20d_pts, 2)} pts` : v.chg_20d != null ? plus(v.chg_20d, 2) : `${plus(v.chg_20d_bp)} bp`}</td><td class="num">${plus(v.z_1y, 2)}${zbar(v.z_1y)}</td></tr>`).join("") + "</tbody>";
@@ -704,14 +712,15 @@ async function alpha() {
   $("#ratemeta").textContent = rt.as_of ? `As of ${rt.as_of} · ${(rt.recent_transitions || []).length} recent transitions` : "";
   $("#ratetab").innerHTML = tbl(rt.tier_distribution || [], [["tier", "Rating tier"], ["bonds", "Bonds", "num"],
     ["fallen_angels", "Fallen Angels", "num"]], "Run ingest --only ratings.");
-  $("#mertmeta").textContent = mt.issuers_scored ? `${mt.issuers_scored} listed issuers scored on real equity & bond YTW spreads` : "";
+  $("#mertmeta").textContent = mt.issuers_scored
+    ? `${mt.bsm_merton_solved || 0} BSM-1974 solved · ${mt.equity_proxy_fallback || 0} proxy fallback · r=${n(mt.risk_free_rate_pct, 2)}%` : "";
   const mRows = [
-    ...(mt.bearish_merton_warnings || []).slice(0, 5).map(r => ({...r, signal: "Bearish warning"})),
-    ...(mt.bullish_credit_catchup || []).slice(0, 5).map(r => ({...r, signal: "Bullish catch-up"})),
+    ...(mt.bearish_merton_warnings || []).slice(0, 5).map(r => ({...r, signal: "Bearish warning", mdl: r.model === "bsm_merton_1974" ? "BSM-1974" : "Proxy"})),
+    ...(mt.bullish_credit_catchup || []).slice(0, 4).map(r => ({...r, signal: "Bullish catch-up", mdl: r.model === "bsm_merton_1974" ? "BSM-1974" : "Proxy"})),
   ];
-  $("#merttab").innerHTML = tbl(mRows, [["signal", "Signal"], ["ticker", "Ticker"], ["name", "Issuer"],
-    ["eq_ret_20d_pct", "Eq 20d %", "num"], ["vol_ratio_20_60", "Vol 20/60", "num"],
-    ["bond_spread_bp", "Bond OAS bp", "num"], ["net_leverage", "Net Lev", "num"]], "Run ingest --only equity.");
+  $("#merttab").innerHTML = tbl(mRows, [["signal", "Signal"], ["ticker", "Ticker"], ["mdl", "Model"],
+    ["distance_to_default", "DD", "num"], ["pd_1y_pct", "1Y PD %", "num"],
+    ["merton_implied_spread_bp", "BSM bp", "num"], ["bond_spread_bp", "Bond bp", "num"], ["net_leverage", "Net Lev", "num"]], "Run ingest --only equity.");
   $("#rvmeta").textContent = rv.bonds_screened ? `${rv.bonds_screened} non-callable HYG bonds screened (as of ${rv.as_of})` : "";
   $("#rvtab").innerHTML = tbl((rv.cheapest_net_of_cost || []).slice(0, 8), [["issuer", "Issuer"], ["tier", "Tier"],
     ["dur_bucket", "Dur"], ["price", "Px", "num"], ["ytw", "YTW %", "num"], ["net_edge_bp", "Net edge bp", "num"]], "No cheap bonds clearing bid-ask hurdle.");

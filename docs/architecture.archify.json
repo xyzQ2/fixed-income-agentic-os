@@ -7,23 +7,23 @@
     "locale": "en",
     "viewBox": [1240, 660],
     "views": [
-      { "id": "knowledge", "label": "Data, ratings & catalyst layer", "focus": ["sources", "ingest", "store", "knowledge"], "note": "43 FRED series, NY Fed SOFR/dealers, DTCC credits & swaps, FINRA TRACE, 36 ETFs (YTW), SEC XBRL and live news/X land in a PIT, bitemporal store." },
-      { "id": "research", "label": "Net-of-cost research & alpha loop", "focus": ["store", "researcher", "evaluator", "engine", "llm"], "note": "Researcher tests RV and excess-return specs in-sample; evaluator alone sees holdout with net-of-cost Sharpe, DSR, CSCV PBO and Merton/curve RV." },
-      { "id": "governance", "label": "Trade memos, RBAC & human gate", "focus": ["briefer", "api", "human", "store"], "note": "Structured Trade Memos with Walk-Forward Proof Cards and value-trap audits require RBAC-authenticated human sign-off and support revocation." }
+      { "id": "knowledge", "label": "Data, ratings & catalyst layer", "focus": ["sources", "ingest", "store", "knowledge"], "note": "43 FRED/ALFRED series, NY Fed SOFR/dealers, DTCC credits & swaps, FINRA TRACE, 36 ETFs (YTW), PIT SEC XBRL & shares, and live news/X land in a bitemporal store." },
+      { "id": "research", "label": "Net-of-cost research & alpha loop", "focus": ["store", "researcher", "evaluator", "engine", "llm"], "note": "Researcher tests RV and excess-return specs in-sample; evaluator alone sees fixed 2021 OOS with tranched net Sharpe, Newey-West HAC, DSR, CSCV PBO & BSM-1974 Merton." },
+      { "id": "governance", "label": "Trade memos, RBAC & live ledger", "focus": ["briefer", "api", "human", "store"], "note": "Trade Memos with Proof Cards and value-trap audits require spoof-proof RBAC human sign-off, support revocation, and log immutable forward calls to signal_ledger." }
     ]
   },
   "components": [
-    { "id": "sources", "type": "external", "label": "Public & desk data", "sublabel": "FRED · NY Fed · DTCC · TRACE", "pos": [30, 290], "size": [170, 64] },
-    { "id": "ingest", "type": "backend", "label": "Ingestion & ratings", "sublabel": "PIT lag · YTW · 17g-7 · XBRL", "pos": [270, 290], "size": [160, 64] },
-    { "id": "store", "type": "database", "label": "SQLite / Postgres", "sublabel": "Timescale · pgvector · KG", "pos": [500, 290], "size": [180, 64], "tag": "hash-chained WORM audit" },
+    { "id": "sources", "type": "external", "label": "Public & desk data", "sublabel": "FRED/ALFRED · NY Fed · DTCC · TRACE", "pos": [30, 290], "size": [170, 64] },
+    { "id": "ingest", "type": "backend", "label": "Ingestion & ratings", "sublabel": "PIT lags · YTW · 17g-7 · XBRL", "pos": [270, 290], "size": [160, 64] },
+    { "id": "store", "type": "database", "label": "SQLite / Postgres", "sublabel": "Timescale · ledger · KG", "pos": [500, 290], "size": [180, 64], "tag": "hash-chained WORM audit" },
     { "id": "knowledge", "type": "backend", "label": "Anomaly & Catalyst", "sublabel": "SOFR · Fallen Angels · LME traps", "pos": [790, 70], "size": [190, 60] },
     { "id": "researcher", "type": "backend", "label": "Quant Alpha Researcher", "sublabel": "RV & excess-return DSL · IS only", "pos": [790, 220], "size": [190, 60] },
-    { "id": "evaluator", "type": "security", "label": "Model-Risk Evaluator", "sublabel": "OOS · net Sharpe · DSR · PBO", "pos": [790, 370], "size": [190, 60] },
-    { "id": "briefer", "type": "backend", "label": "Trade Structuring & Brief", "sublabel": "Trade Memos · Proof Cards", "pos": [790, 520], "size": [190, 60] },
+    { "id": "evaluator", "type": "security", "label": "Model-Risk Evaluator", "sublabel": "2021 OOS · HAC · DSR · PBO", "pos": [790, 370], "size": [190, 60] },
+    { "id": "briefer", "type": "backend", "label": "Trade Structuring & Brief", "sublabel": "Trade Memos · Live Ledger", "pos": [790, 520], "size": [190, 60] },
     { "id": "llm", "type": "cloud", "label": "LLM adapter", "sublabel": "Gemini · Claude · Bedrock · vLLM", "pos": [1040, 140], "size": [180, 64] },
-    { "id": "engine", "type": "backend", "label": "Quant & RV engine", "sublabel": "net-of-cost · DSR · PBO · Merton", "pos": [1040, 370], "size": [180, 64] },
-    { "id": "api", "type": "frontend", "label": "FastAPI + RBAC UI", "sublabel": "memos · alpha radar · KG · gate", "pos": [500, 520], "size": [180, 60] },
-    { "id": "human", "type": "external", "label": "PM / model risk", "sublabel": "RBAC approve · revoke", "pos": [270, 520], "size": [160, 60] }
+    { "id": "engine", "type": "backend", "label": "Quant & RV engine", "sublabel": "tranched P&L · HAC · BSM-1974", "pos": [1040, 370], "size": [180, 64] },
+    { "id": "api", "type": "frontend", "label": "FastAPI + RBAC UI", "sublabel": "memos · BSM · ledger · gate", "pos": [500, 520], "size": [180, 60] },
+    { "id": "human", "type": "external", "label": "PM / model risk", "sublabel": "spoof-proof RBAC · revoke", "pos": [270, 520], "size": [160, 60] }
   ],
   "boundaries": [
     { "kind": "security-group", "label": "5-Agent Pod kernel: tool loop · caps · hash-chained audit · no trading tools", "wraps": ["knowledge", "researcher", "evaluator", "briefer"] }
@@ -40,8 +40,8 @@
     { "id": "approve", "from": "human", "to": "api", "label": "approve / revoke", "variant": "security" }
   ],
   "cards": [
-    { "dot": "cyan", "title": "Four institutional pillars", "items": ["295+ PIT macro, rates, SOFR swap, TRACE & HY excess-return series", "36 daily ETFs (YTW spreads, CLO/CMBS), rating tiers & PIT SEC XBRL", "Net-of-cost RV backtests (DSR, CSCV PBO) + Merton & curve RV"] },
-    { "dot": "rose", "title": "Model-risk controls", "items": ["Declarative DSL, never LLM-written code; strict holdout isolation", "SHA-256 hash-chained WORM audit log + Postgres/TimescaleDB ready", "RBAC API auth, revocable PM approvals & weekly Sunday scheduling"] },
-    { "dot": "emerald", "title": "Model-agnostic 5-agent pod", "items": ["Native Google Gemini, Claude API, Bedrock, Vertex, Foundry or on-prem", "Record/replay cassettes for deterministic model-risk review"] }
+    { "dot": "cyan", "title": "Four institutional pillars", "items": ["295+ PIT macro (ALFRED/lags), SOFR swaps, TRACE & HY excess returns", "36 daily ETFs (YTW, CLO/CMBS), rating tiers & PIT SEC XBRL + shares", "Tranched P&L + Newey-West HAC, DSR/PBO & exact BSM-1974 Merton"] },
+    { "dot": "rose", "title": "Model-risk controls", "items": ["Declarative DSL, fixed 2021 OOS cutoff & two-pass holdout isolation", "SHA-256 hash-chained WORM audit (coverage-checked) + portable Postgres", "Spoof-proof RBAC, crash recovery, revocable approvals & live ledger"] },
+    { "dot": "emerald", "title": "Model-agnostic 5-agent pod", "items": ["Native Google Gemini, Claude API, Bedrock, Vertex, Foundry or on-prem", "50 offline tests & record/replay cassettes for deterministic review"] }
   ]
 }
