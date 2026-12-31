@@ -13,15 +13,15 @@ An institutional-grade agentic research platform for a fixed-income & credit des
 
 ## Interface & Architecture Previews
 
-![Interactive institutional architecture diagram: 5-agent pod, PIT data layer, net-of-cost quant & RV engine, tamper-evident SHA-256 audit, and RBAC human gate](docs/img/ui-architecture.png)
-![Overview: pending human review queue, 10 synced exploratory PM Trade Memos, desk figures, latest credit brief, and agentic audit metrics](docs/img/ui-overview.png)
-![Portfolio and regimes: borrow-adjusted 7-sleeve ERC multi-desk blotter, PIT macro regimes, orthogonal sleeves, TMT refinancing RV, and single-name credit curves](docs/img/ui-portfolio.png)
-![Alpha, RV and funding: live SOFR & DTCC swap spreads with 1W/1M deltas, Primary Dealer HY inventory deltas, interactive monthly credit spread changes by rating tier & HY overall, iBonds 2027–2032 HY term structure, ETF-implied rating tiers, BSM-Merton structural credit, net-of-cost HYG curve RV, PIT SEC XBRL leverage screen, and 30-day 144A primary supply](docs/img/ui-alpha.png)
-![Signals and markets: live hypothesis readings, forward signal ledger, full market snapshot, 14-day theme pressure, and interactive spreads over time & LLM/model mispriced dislocations explorer](docs/img/ui-signals.png)
-![Credit: issuer lookup with PIT SEC XBRL fundamentals, automated Value-Trap Risk scoring, rating tiers, fund holdings across 36 ETFs & N-PORT, 8-K filings, and live news catalysts](docs/img/ui-credit.png)
-![Hypotheses: submitted specs, t-statistics vs Bonferroni hurdle, net-of-cost gates, and approval status](docs/img/ui-trials.png)
-![Research runs: 5-agent pod launcher, run history, and live hash-chained audited decision trace](docs/img/ui-run.png)
-![Knowledge graph: force-directed bitemporal graph of issuers, sectors, themes, rating transitions, typed credit events, and market series](docs/img/ui-kg.png)
+![Interactive institutional architecture diagram: 5-agent pod, PIT data layer, net-of-cost quant & RV engine, tamper-evident SHA-256 audit, and RBAC human gate](docs/img/ui-architecture.png?v=20261231)
+![Overview: pending human review queue, 10 synced exploratory PM Trade Memos, desk figures, latest credit brief, and agentic audit metrics](docs/img/ui-overview.png?v=20261231)
+![Portfolio and regimes: borrow-adjusted 7-sleeve ERC multi-desk blotter, PIT macro regimes, orthogonal sleeves, TMT refinancing RV, and single-name credit curves](docs/img/ui-portfolio.png?v=20261231)
+![Alpha, RV and funding: live SOFR & DTCC swap spreads with 1W/1M deltas, Primary Dealer HY inventory deltas, interactive monthly credit spread changes by rating tier & HY overall, iBonds 2027–2032 HY term structure, ETF-implied rating tiers, BSM-Merton structural credit, net-of-cost HYG curve RV, PIT SEC XBRL leverage screen, and 30-day 144A primary supply](docs/img/ui-alpha.png?v=20261231)
+![Signals and markets: live hypothesis readings, forward signal ledger, full market snapshot, 14-day theme pressure, and interactive spreads over time & LLM/model mispriced dislocations explorer](docs/img/ui-signals.png?v=20261231)
+![Credit: issuer lookup with PIT SEC XBRL fundamentals, automated Value-Trap Risk scoring, rating tiers, fund holdings across 36 ETFs & N-PORT, 8-K filings, and live news catalysts](docs/img/ui-credit.png?v=20261231)
+![Hypotheses: submitted specs, t-statistics vs Bonferroni hurdle, net-of-cost gates, and approval status](docs/img/ui-trials.png?v=20261231)
+![Research runs: 5-agent pod launcher, run history, and live hash-chained audited decision trace](docs/img/ui-run.png?v=20261231)
+![Knowledge graph: force-directed bitemporal graph of issuers, sectors, themes, rating transitions, typed credit events, and market series](docs/img/ui-kg.png?v=20261231)
 
 ## What the System Does
 
