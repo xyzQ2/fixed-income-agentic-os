@@ -23,7 +23,7 @@ html = """<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Architecting Trustworthy Agentic AI for Fixed-Income Research</title>
+<title>Governance-First Agentic Research for Fixed Income: Holdout Isolation, Net-of-Cost Gates, and Credit-Desk Diagnostics</title>
 <style>
   @page {
     size: letter;
@@ -54,12 +54,12 @@ html = """<!DOCTYPE html>
   }
   h1.title {
     font-family: "Palatino Linotype", Palatino, Georgia, serif;
-    font-size: 19.5pt;
-    line-height: 1.18;
+    font-size: 17.6pt;
+    line-height: 1.20;
     font-weight: 700;
     color: #0F2A2F;
     margin: 0 0 9pt 0;
-    letter-spacing: -0.01em;
+    letter-spacing: -0.015em;
   }
   .author {
     font-size: 10.6pt;
@@ -318,7 +318,7 @@ html = """<!DOCTYPE html>
 <body>
 
 <div class="kicker">Working Paper &nbsp;|&nbsp; Quantitative Fixed Income &amp; AI Governance</div>
-<h1 class="title">Architecting Trustworthy Agentic AI for Fixed-Income Research:<br>Statistical Controls, Economic Realism, and Institutional Model-Risk Governance</h1>
+<h1 class="title">Governance-First Agentic Research for Fixed Income:<br>Holdout Isolation, Net-of-Cost Gates, and Credit-Desk Diagnostics</h1>
 <div class="author">Farooq Hassan</div>
 <div class="meta">Independent Quantitative Systems Research &nbsp;|&nbsp; <code>fi-agentos</code> Reference Implementation (<code>github.com/xyzQ2/fixed-income-agentic-os</code>)</div>
 <div class="meta">December 31, 2026 &nbsp;|&nbsp; Working Paper &nbsp;|&nbsp; JEL Classification: G12, G17, C53, C58, C63 &nbsp;|&nbsp; arXiv: q-fin.CP, q-fin.GN, cs.MA</div>
@@ -866,7 +866,7 @@ HTML_PATH.write_text(html, encoding="utf-8")
 
 header_tpl = """
 <div style="width:100%; font-family:-apple-system,Helvetica,Arial,sans-serif; font-size:7.4pt; color:#6B7A85; padding:0 0.82in; display:flex; justify-content:space-between; border-bottom:0.4pt solid #DCE2E5; padding-bottom:4pt; margin-top:4pt;">
-  <span>Architecting Trustworthy Agentic AI for Fixed-Income Research (fi-agentos)</span>
+  <span>Governance-First Agentic Research for Fixed Income (fi-agentos)</span>
   <span>Working Paper &nbsp;|&nbsp; December 2026</span>
 </div>
 """

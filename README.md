@@ -2,7 +2,7 @@
 
 An institutional-grade agentic research platform for a fixed-income & credit desk at an asset manager, hedge fund, or regulated bank. A five-agent research pod monitors full US Treasury, SOFR repo/OIS swap, primary dealer, HY/IG/CLO/CMBS credit-spread, and FINRA TRACE data alongside SEC EDGAR 8-K/N-PORT/XBRL filings and live news catalysts. Agents maintain a bitemporal knowledge graph, generate and test net-of-cost investment hypotheses in a constrained declarative DSL, run cross-sectional Merton and curve-RV screens, audit candidates for fundamental value traps, and queue structured Trade Memos for named human PM sign-off.
 
-**Working Paper (PDF):** [Architecting Trustworthy Agentic AI for Fixed-Income Research](paper/fi_agentos_whitepaper.pdf) ([LaTeX source](paper/fi_agentos_whitepaper.tex))
+**Working Paper (PDF):** [Governance-First Agentic Research for Fixed Income](paper/fi_agentos_whitepaper.pdf) ([LaTeX source](paper/fi_agentos_whitepaper.tex))
 **Design write-up:** [Design write-up](docs/index.html)
 **Interactive architecture:** [Interactive architecture diagram](docs/architecture.html) ([source spec](docs/architecture.archify.json))
 **Full technical architecture:** [ARCHITECTURE.md](ARCHITECTURE.md)
