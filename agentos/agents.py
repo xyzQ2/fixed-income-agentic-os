@@ -37,8 +37,22 @@ TRADES = {
     "SOFR_SPREAD_10Y": ("10Y USD SOFR swap spread", "wideners (pay 10Y swap / long 10Y UST)", "tighteners (receive 10Y swap / short 10Y UST)"),
     "ETF_HY_XS_UST": ("Duration-hedged HY excess return (HYG vs IEF/SHY)", "long HY excess return", "short HY excess return"),
     "ETF_IG_XS_UST": ("Duration-hedged IG excess return (LQD vs IEF/TLT)", "long IG excess return", "short IG excess return"),
+    "ETF_IG_CURVE_2S5S_5S10S": ("IG credit curve 1-5Y vs 5-10Y (VCSH_XS vs VCIT_XS)", "IG credit steepener (long front / short belly)", "IG credit flattener (short front / long belly)"),
+    "ETF_IG_CURVE_5S10S_LONG": ("IG credit curve 5-10Y vs 10Y+ (VCIT_XS vs VCLT_XS)", "IG belly-long steepener", "IG belly-long flattener"),
+    "ETF_HY_CURVE_FRONT_BROAD": ("HY credit curve 0-5Y vs broad HY (SJNK_XS vs HYG_XS)", "HY credit steepener (long front / short broad)", "HY credit flattener (short front / long broad)"),
+    "ETF_FA_VS_HY": ("Fallen Angel vs Broad HY basis (ANGL vs HYG)", "long Fallen Angels / short broad HY", "short Fallen Angels / long broad HY"),
+    "ETF_HY_LOAN_BASIS": ("HY Bond vs Leveraged Loan cash-matched basis (HYG_XS vs BKLN-SHY)", "long HY bonds / short loans", "short HY bonds / long loans"),
+    "ETF_LOAN_XS_CASH": ("Senior Leveraged Loans vs Cash (BKLN vs DFF/SOFR)", "long leveraged loans vs cash", "short leveraged loans vs cash"),
     "DGS2": ("2Y UST", "short duration", "long duration"), "DGS10": ("10Y UST", "short duration", "long duration"),
     "DGS30": ("30Y UST", "short duration", "long duration"), "T10Y2Y": ("UST 2s10s", "steepener", "flattener"),
+    "T3Y1Y": ("UST 1s3s", "1s3s steepener", "1s3s flattener"),
+    "T5Y2Y": ("UST 2s5s", "2s5s steepener", "2s5s flattener"),
+    "T5Y3Y": ("UST 3s5s", "3s5s steepener", "3s5s flattener"),
+    "T7Y5Y": ("UST 5s7s", "5s7s steepener", "5s7s flattener"),
+    "T10Y5Y": ("UST 5s10s", "5s10s steepener", "5s10s flattener"),
+    "BOX_2S5S_5S10S": ("UST 2s5s/5s10s box (short 5Y fly)", "2s5s steepener + 5s10s flattener", "2s5s flattener + 5s10s steepener"),
+    "BOX_1S3S_5S10S": ("UST 1s3s/5s10s box", "1s3s steepener + 5s10s flattener", "1s3s flattener + 5s10s steepener"),
+    "BOX_3S5S_5S7S": ("UST 3s5s/5s7s box (short 5Y fly)", "3s5s steepener + 5s7s flattener", "3s5s flattener + 5s7s steepener"),
 }
 DIRECTIONS = ["positive", "negative", "neutral"]
 
@@ -166,8 +180,10 @@ def _researcher_status(row):
     return out
 
 
-def researcher_agent(store, llm, frame, run_id, max_submissions):
+def researcher_agent(store, llm, frame, run_id, max_submissions, tradable_only=True):
     sub = {"n": 0}
+    target_list = R.TRADABLE_TARGETS if tradable_only else R.TARGETS
+    spec_schema = R.TRADABLE_SPEC_SCHEMA if tradable_only else R.SPEC_SCHEMA
 
     def n_trials():
         return store.q("SELECT count(DISTINCT spec_hash) n FROM trials")[0]["n"]
@@ -187,9 +203,11 @@ def researcher_agent(store, llm, frame, run_id, max_submissions):
         rng = {sid: (str(s.first_valid_index().date()), str(s.last_valid_index().date()))
                for sid, s in frame.w.items() if s.first_valid_index() is not None}  # None: not ingested yet
         return {"features": {k: {"desc": v, "history": rng.get(k)} for k, v in R.FEATURES.items()},
-                "targets": {t: rng.get(t) for t in R.TARGETS}, "transforms": R.TRANSFORMS, "windows": R.WINDOWS,
+                "targets": {t: rng.get(t) for t in target_list}, "tradable_only": tradable_only,
+                "transforms": R.TRANSFORMS, "windows": R.WINDOWS,
                 "horizons_bdays": R.HORIZONS, "target_definition": "forward change in bp over horizon",
-                "holdout": f"last {int(R.OOS_FRACTION * 100)}% of joint history is held out; you only ever see IS",
+                "current_regime": R.regime_summary(frame).get("current"),
+                "holdout": f"fixed 2021-01-01 OOS cutoff (or last {int(R.OOS_FRACTION * 100)}% for short histories); you only ever see IS",
                 "submissions_left_this_cycle": max_submissions - sub["n"]}
 
     def kg_context(node_id):
@@ -207,11 +225,11 @@ def researcher_agent(store, llm, frame, run_id, max_submissions):
                             "is_stats": _stats(r, "is_stats"), **_researcher_status(r)} for r in rows]}
 
     def suggest_families():
-        return {"thompson_draw": R.thompson(store.q("SELECT family, is_stats FROM trials")),
-                "note": "families with more IS successes get sampled more often; explore others too"}
+        return {"thompson_draw": R.thompson(store.q("SELECT family, is_stats FROM trials"), targets=target_list),
+                "note": "families with more IS successes get sampled more often; explore orthogonal sleeves (rates, curve, carry_roll, liquid credit ETFs/CDX)"}
 
     def backtest_in_sample(spec):
-        spec = R.validate(spec)
+        spec = R.validate(spec, tradable_only=tradable_only)
         h, st, cached = log_is(spec)
         return {"spec_hash": h, "in_sample": st, "cached": cached, "distinct_specs_tested": n_trials(),
                 "hurdle_t_now": R.hurdle(n_trials())}
@@ -219,7 +237,7 @@ def researcher_agent(store, llm, frame, run_id, max_submissions):
     def submit_hypothesis(spec, rationale, mechanism):
         if sub["n"] >= max_submissions:
             return {"error": "submission budget for this cycle exhausted; stop and summarise"}
-        spec = R.validate(spec)
+        spec = R.validate(spec, tradable_only=tradable_only)
         h, _, _ = log_is(spec, rationale)
         prior = store.q("SELECT * FROM trials WHERE spec_hash=? AND kind='submitted'", (h,))
         if prior:  # OOS is evaluated once per spec, ever
@@ -246,32 +264,33 @@ def researcher_agent(store, llm, frame, run_id, max_submissions):
                 "evaluator_feedback": v["feedback"], "submissions_left": max_submissions - sub["n"]}
 
     tools = [
-        Tool("list_universe", "Whitelisted features, targets, transforms, windows, horizons and data history.", obj({}), list_universe),
+        Tool("list_universe", "Whitelisted features, liquid tradable targets, transforms, windows, horizons, current macro regime and data history.", obj({}), list_universe),
         Tool("kg_context", "Knowledge-graph neighbourhood of a node (e.g. theme:ai_capex, issuer:37996, series:BAA10Y) "
              "plus 14-day theme pressure from typed news events.", obj({"node_id": {"type": "string"}}), kg_context),
         Tool("trial_history", "Your research memory: past trials, IS stats, verdicts, and the current deflated hurdle.",
              obj({"limit": {"type": "integer"}}), trial_history),
-        Tool("suggest_families", "Thompson-sampling allocator over hypothesis families.", obj({}), suggest_families),
+        Tool("suggest_families", "Thompson-sampling allocator over tradable hypothesis families.", obj({}), suggest_families),
         credit_tool(store),
         Tool("backtest_in_sample", "In-sample walk-forward test of a spec. Every distinct spec counts as a trial "
-             "and raises the significance hurdle for everything.", obj({"spec": SPEC}), backtest_in_sample),
+             "and raises the significance hurdle for everything.", obj({"spec": spec_schema}), backtest_in_sample),
         Tool("submit_hypothesis", "Submit a spec to the independent evaluator (one-shot holdout test + critique). "
-             "Limited per cycle.", obj({"spec": SPEC, "rationale": {"type": "string"},
+             "Limited per cycle.", obj({"spec": spec_schema, "rationale": {"type": "string"},
                                         "mechanism": {"type": "string", "description": "economic channel, 1-3 sentences"}}),
              submit_hypothesis),
     ]
     system = (
-        "You are the autonomous Research agent of a fixed-income research OS at a regulated asset manager. "
-        "Goal: discover robust, economically-motivated predictive signals for investment-grade and high-yield credit spreads (IG and HY "
-        "cash OAS, CDX IG), Treasury yields and the curve, using rates, CDS, flow, FINRA TRACE breadth and customer "
-        "flow, equity, macro, regulatory and filing features. CDS and basis series start mid-2024 and FINRA TRACE "
-        "late 2023, so only short windows and horizons have enough history there. In-sample results include an anchored walk-forward check that must hold up (it fails when "
-        "there is too little history to run it). You choose what to investigate. Use trial_history (memory) and suggest_families to avoid "
-        "repeating dead ends, kg_context for current themes and events, backtest_in_sample to explore. "
-        "Every in-sample look raises the deflated hurdle, so explore deliberately (a handful of specs per idea), "
-        "not by grid search. Submit only specs you believe will clear the gates; when one is not promoted, read the "
-        "in-sample gates and feedback and revise the idea, not just the parameters. You never see out-of-sample "
-        "numbers or which holdout gates failed, and near-copies of a tested signal are refused. Finish with a short summary of what you learned and what to try next cycle.")
+        "You are the autonomous Research agent of an institutional fixed-income & credit research OS at a regulated asset manager. "
+        "Goal: discover robust, orthogonal, economically-motivated predictive signals strictly on the 21 LIQUID TRADABLE "
+        "instruments (Treasury yields DGS2/DGS10/DGS30; curve slopes T10Y2Y, T3Y1Y, T5Y2Y, T5Y3Y, T7Y5Y, T10Y5Y; "
+        "DV01-neutral curve boxes BOX_1S3S_5S10S, BOX_2S5S_5S10S, BOX_3S5S_5S7S; CDX_IG_5Y; duration-matched credit ETFs "
+        "ETF_IG_XS_UST, ETF_HY_XS_UST, ETF_IG_CURVE_2S5S_5S10S, ETF_IG_CURVE_5S10S_LONG, ETF_HY_CURVE_FRONT_BROAD, "
+        "ETF_FA_VS_HY, ETF_HY_LOAN_BASIS, and ETF_LOAN_XS_CASH), using rates, curve, carry/roll decay (CR_DECAY_*), "
+        "inflation/TIPS, CDS, flow, FINRA TRACE, equity, stress and macro features. Aim for orthogonal 0.4-0.6 Sharpe "
+        "sleeves that combine well in a risk-budgeted ERC portfolio (Gate 4 evaluates phase-invariant daily-tranched HAC "
+        "t >= 1.50 net of realistic leg-scaled costs). CDS and FINRA TRACE start 2023-2024, so only short windows/horizons "
+        "have enough history there. In-sample results include an anchored walk-forward check that must hold up. Use "
+        "trial_history and suggest_families to avoid repeating dead ends, backtest_in_sample to explore deliberately "
+        "(not grid search). You never see out-of-sample numbers or which holdout gates failed. Finish with a short summary.")
     return Agent("researcher", system, tools, effort="high", max_turns=30, token_budget=600_000)
 
 
@@ -379,15 +398,29 @@ VALUE_TRAP_KEYWORDS = (
 )
 
 
+# Material SEC Form 8-K credit-distress items (separates bankruptcy/default/impairment/delisting/restatement
+# from routine Item 5.02 executive/director governance departures that fire across most large-cap issuers).
+MATERIAL_8K_ITEMS = ("1.03", "2.04", "2.06", "3.01", "4.02")
+MATERIAL_8K_TAGS = ("distress", "restructuring", "impairment", "bankruptcy", "default", "delisting", "non_reliance")
+
+
 def value_trap_audit(store, query):
-    """Deterministic catalyst & value-trap audit for an issuer (ticker, CUSIP or name): checks 8-K distress items,
-    PIT XBRL leverage/coverage thresholds, and live Finnhub/Polygon/GDELT/X news for LME/covenant/default red flags."""
+    """Deterministic catalyst & value-trap screening audit for an issuer (ticker, CUSIP or name).
+
+    Fails closed to `UNKNOWN` when neither US-GAAP PIT XBRL fundamentals nor SEC 8-K filings exist
+    (e.g., foreign private issuers filing 20-F/6-K under IFRS), preventing missing-data false-LOW passes.
+    Separates material credit-distress 8-K items (1.03, 2.04, 2.06, 3.01, 4.02) from routine Item 5.02
+    governance departures.
+    """
     from . import refdata, social
     prof = refdata.issuer_profile(store, query)
     if "note" in prof:
         return prof
     flags = []
     fn = prof.get("xbrl_fundamentals_pit") or {}
+    filings_8k = prof.get("filings_8k") or []
+    has_pit_coverage = bool(fn) or bool(filings_8k)
+
     if fn.get("net_leverage") is not None and fn["net_leverage"] >= 6.0:
         flags.append(f"high_net_leverage ({fn['net_leverage']}x)")
     if fn.get("leverage_chg_qoq") is not None and fn["leverage_chg_qoq"] >= 1.0:
@@ -396,10 +429,37 @@ def value_trap_audit(store, query):
         flags.append(f"weak_interest_coverage ({fn['interest_coverage']}x)")
     if fn.get("cash_st_debt") is not None and fn["cash_st_debt"] < 0.5:
         flags.append(f"tight_liquidity (cash/ST-debt={fn['cash_st_debt']}x)")
-    distress_8k = [f for f in prof.get("filings_8k") or [] if any(k in (f.get("title") or "").lower()
-                   for k in ("distress", "restructuring", "impairment", "exec_departure"))]
+
+    # Market-implied credit distress check: non-callable secondary spread >= 1000 bp, OR low dollar price
+    # (< 70) paired with wide credit spread (>= 500 bp) — avoids falsely flagging low-coupon 30Y IG bonds.
+    c6 = (prof.get("issuer") or {}).get("cusip6")
+    mkt_distressed = False
+    if c6 and store.has_table("bond_spread_hist"):
+        br = store.q(
+            "SELECT avg(spread_bp) sp, max(spread_bp) max_sp, min(price) min_px FROM bond_spread_hist "
+            "WHERE substr(cusip,1,6)=? AND call_risk=0 AND asof=(SELECT max(asof) FROM bond_spread_hist)",
+            (c6,),
+        )
+        if br and br[0]["sp"] is not None:
+            sp_val = float(br[0]["sp"])
+            max_sp = float(br[0]["max_sp"] or sp_val)
+            min_px = float(br[0]["min_px"]) if br[0]["min_px"] is not None else 100.0
+            if sp_val >= 1000.0 or (min_px < 70.0 and max_sp >= 500.0):
+                mkt_distressed = True
+                flags.append(f"distressed_market_pricing (avg_sp={sp_val:.0f}bp, min_px={min_px:.1f})")
+
+    distress_8k, governance_8k = [], []
+    for f in filings_8k:
+        tl = (f.get("title") or "").lower()
+        its = str(f.get("items") or "")
+        is_mat = any(code in its for code in MATERIAL_8K_ITEMS) or any(k in tl for k in MATERIAL_8K_TAGS)
+        if is_mat:
+            distress_8k.append(f)
+        elif "5.02" in its or "exec_departure" in tl:
+            governance_8k.append(f)
     if distress_8k:
-        flags.append(f"recent_8k_distress ({len(distress_8k)} filings)")
+        flags.append(f"recent_8k_distress ({len(distress_8k)} material filings)")
+
     # Scan tagged news + live social feed for LME/covenant/default keywords
     issuer_news = list(prof.get("news") or [])
     q_name = prof["issuer"].get("ticker") or prof["issuer"].get("name") or query
@@ -417,16 +477,27 @@ def value_trap_audit(store, query):
                          "title": t, "keywords": matched})
     if hits:
         flags.append(f"catalyst_red_flags ({len(hits)} articles/posts)")
-    risk = "HIGH" if len(flags) >= 2 or any("catalyst_red_flags" in f or "8k_distress" in f for f in flags) else ("MODERATE" if flags else "LOW")
+
+    if not has_pit_coverage and not hits and not mkt_distressed:
+        risk = "UNKNOWN"
+        flags.append("insufficient_pit_coverage (no US-GAAP XBRL or 8-K filings; e.g. foreign IFRS issuer)")
+    elif mkt_distressed or len(flags) >= 2 or any("catalyst_red_flags" in f or "8k_distress" in f for f in flags):
+        risk = "HIGH"
+    elif flags:
+        risk = "MODERATE"
+    else:
+        risk = "LOW"
     return {
         "issuer": prof["issuer"],
         "value_trap_risk": risk,
+        "coverage_status": "covered" if has_pit_coverage else "unknown_no_usgaap_8k",
         "flags": flags,
         "xbrl_fundamentals_pit": fn,
         "etf_implied_ratings": prof.get("etf_implied_ratings"),
         "distress_8k_filings": distress_8k[:5],
+        "governance_8k_notes": governance_8k[:5],
         "catalyst_keyword_hits": hits[:8],
-        "pit_note": "live catalyst & value-trap context only; never fed into historical backtests",
+        "pit_note": "experimental deterministic live screening context only; never fed into historical backtests",
     }
 
 
@@ -489,6 +560,8 @@ def build_trade_memo(store, frame, trial_id, run_id="manual", catalyst_query=Non
         f"({oos.get('max_drawdown_bp')} bp), if SOFR_DISPERSION > 25 bp funding stress triggers, "
         f"or upon PM revocation."
     )
+    # Supersede any prior pending_approval memo for the same trial_id to prevent duplicate conflicting memos
+    store.x("UPDATE trade_memos SET status='superseded' WHERE trial_id=? AND status='pending_approval'", (int(trial_id),))
     title = f"[Trial #{trial_id}] {inst} — {direction_txt} ({spec['horizon']}bd)"
     mid = store.x(
         "INSERT INTO trade_memos(run_id,trial_id,title,legs,hedge_ratio,entry_exit,proof_card,catalyst_audit,kill_criteria,status,created) "
@@ -525,10 +598,39 @@ def briefing_agent(store, frame, run_id):
     def emit_trade_memo(trial_id, catalyst_query=None):
         return build_trade_memo(store, frame, trial_id, run_id=run_id, catalyst_query=catalyst_query)
 
+    def sync_desk_memos():
+        from .recommendations import sync_desk_trade_memos
+        return sync_desk_trade_memos(store, frame, run_id=run_id)
+
+    def portfolio_summary():
+        from .portfolio import portfolio_report
+        rep = portfolio_report(store, frame)
+        return {
+            "as_of": rep["as_of"], "regime": rep["regime"]["current"],
+            "selected_sleeves": rep["selected_sleeves"],
+            "composite_performance": {k: rep["composite_performance"].get(k) for k in ("in_sample", "out_of_sample", "diversification_ratio_oos", "effective_n_bets")},
+            "net_key_rate_dv01_ladder": rep["net_key_rate_dv01_ladder"],
+        }
+
+    def credit_desk_summary():
+        from . import credit_desk as CD
+        cv = CD.single_name_credit_curves(store, limit=10)
+        tmt = CD.tmt_refi_rv_screen(store)
+        return {
+            "performing_curves": cv.get("performing_curve_recommendations", [])[:6],
+            "performing_boxes": cv.get("performing_box_recommendations", [])[:6],
+            "tmt_stage_counts": tmt.get("stage_counts"),
+            "tmt_top_candidates": [r for r in tmt.get("issuers", []) if r["refi_stage"] != "MONITOR"][:10],
+        }
+
     tools = [
         credit_tool(store),
         Tool("live_signals", "Current readings of approved and pending-approval hypotheses, each with a trade idea.", obj({}),
              lambda: live_signals(store, frame)),
+        Tool("portfolio_summary", "Multi-desk expanding-window ERC portfolio, net key-rate DV01 ladder, and PIT macro regime.", obj({}),
+             portfolio_summary),
+        Tool("credit_desk_summary", "Performing single-name corporate credit curves (DV01-neutral carry+roll, CUSIPs) and leveraged cash-flow TMT refinancing RV.", obj({}),
+             credit_desk_summary),
         Tool("market_snapshot", "Latest level, 20d change and 1y z-score of every market, CDS, flow and macro series.", obj({}),
              lambda: market_snapshot(frame)),
         Tool("theme_pressure", "Typed-event counts by theme and credit direction over the last N days (live-only, "
@@ -536,20 +638,25 @@ def briefing_agent(store, frame, run_id):
         Tool("recent_research", "This cycle's trials and verdicts.", obj({}),
              lambda: store.q("SELECT id, family, status, critique FROM trials WHERE run_id=? AND kind='submitted'", (run_id,))),
         Tool("value_trap_audit", "Run deterministic value-trap & catalyst check (8-K distress, PIT XBRL leverage/coverage, "
-             "live news/X LME keywords) on a specific issuer ticker, CUSIP or name.",
+             "market distress pricing, live news/X LME keywords) on a specific issuer ticker, CUSIP or name.",
              obj({"query": {"type": "string"}}), lambda query: value_trap_audit(store, query)),
         Tool("emit_trade_memo", "Build and queue a structured PM Trade Memo with Walk-Forward Proof Card for a promoted trial.",
              obj({"trial_id": {"type": "integer"}, "catalyst_query": {"type": "string"}}), emit_trade_memo),
+        Tool("sync_desk_memos", "Generate and queue deduplicated PM Trade Memos across all 4 desk archetypes (Macro ERC net-DV01, "
+             "duration-matched Credit ETF curves, performing Single-Name credit curves, and TMT refinancing RV pairs).",
+             obj({}), sync_desk_memos),
         Tool("write_brief", "Save the final signal brief (markdown).", obj({"markdown": {"type": "string"}}), write_brief),
     ]
     system = ("You are the Trade Structuring & PM Brief agent. Write a concise IG and HY credit brief for fixed-income PMs: market "
-              "state (spreads vs Treasuries, CDX, SOFR funding/swap spreads, Primary Dealer inventory, OFR stress), single-name CDS activity, fund "
-              "flows and cash vs redemptions, active positioning vs benchmark (IG vs USIG, HY vs USHY), rating migrations / Fallen Angels, "
-              "cross-sectional Merton & curve RV dislocations (audit candidates with value_trap_audit), live signals with "
-              "their trade ideas, net-of-cost walk-forward & holdout proof (DSR, PBO, max drawdown), approval status, typed events by theme, "
-              "research outcomes, and caveats. For any promoted pending_approval trial, call emit_trade_memo to queue a structured Trade Memo "
-              "for human PM sign-off. Label pending_approval ones NOT yet approved by a human, and say they are research ideas, not orders. "
-              "Label news/X theme pressure and credit_intel as live context, not backtested. Call write_brief once.")
+              "state (spreads vs Treasuries, CDX, SOFR funding/swap spreads, Primary Dealer inventory, OFR stress), multi-desk ERC "
+              "portfolio & net key-rate DV01 ladder (call portfolio_summary), performing single-name corporate credit curves & "
+              "leveraged cash-flow TMT refinancing RV (call credit_desk_summary), rating migrations / Fallen Angels, "
+              "cross-sectional Merton & curve RV dislocations (audit candidates with value_trap_audit), live signals, "
+              "net-of-cost walk-forward & holdout proof, approval status, typed events by theme, research outcomes, and caveats. "
+              "Call sync_desk_memos once to queue deduplicated PM Trade Memos across all 4 desk archetypes, and emit_trade_memo "
+              "for any newly promoted pending_approval trial. Clearly separate backtested sleeves from live/prospective credit RV "
+              "recommendations, label pending_approval ones NOT yet approved by a human, and say they are research ideas, not orders. "
+              "Call write_brief once.")
     return Agent("briefer", system, tools, effort="medium", max_turns=10, token_budget=180_000)
 
 

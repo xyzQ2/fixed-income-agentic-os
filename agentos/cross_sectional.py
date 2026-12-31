@@ -203,12 +203,14 @@ def merton_signals(store, top=12):
             bsm_count += 1
             model_name = "bsm_merton_1974"
             gap_bp = round(bsm["merton_implied_spread_bp"] - spread_bp, 1)
-            # Negative score = bearish credit warning (low DD or Merton spread wider than bond spread)
-            # Positive score = bullish credit catch-up (high DD + bond spread wider than Merton implied spread)
+            # Cross-sectional structural credit value: spread earned per unit of Distance-to-Default
+            # (mitigates the Huang-Huang 2012 pure-diffusion 1Y BSM credit-spread puzzle on healthy credits)
+            sp_per_dd = round(spread_bp / max(0.5, float(bsm["distance_to_default"])), 1)
             merton_score = round(-gap_bp / 10.0 + (bsm["distance_to_default"] - 3.0) * 5.0, 2)
         else:
             model_name = "equity_stress_proxy"
             gap_bp = None
+            sp_per_dd = None
             merton_score = round(0.5 * ret_60d + 0.5 * ret_20d - 15.0 * max(0.0, vol_ratio - 1.0) + 0.3 * dd_252, 2)
 
         records.append({
@@ -224,34 +226,45 @@ def merton_signals(store, top=12):
             "asset_vol_pct": bsm["asset_vol_pct"] if bsm else None,
             "merton_implied_spread_bp": bsm["merton_implied_spread_bp"] if bsm else None,
             "merton_gap_bp": gap_bp,
+            "spread_per_dd_bp": sp_per_dd,
             "merton_score": merton_score,
         })
     if not records:
         return {"note": "no overlapping equity + bond spread records; run ingest --only equity"}
     df = pd.DataFrame(records)
+    # Cross-sectional rank of spread_per_dd among performing BSM issuers (DD > 2.5, spread < 1000 bp)
+    bsm_ok = (df["model"] == "bsm_merton_1974") & (df["distance_to_default"] > 2.5) & (df["bond_spread_bp"] < 1000.0)
+    if bsm_ok.sum() >= 4:
+        mu_sd = float(df.loc[bsm_ok, "spread_per_dd_bp"].mean())
+        sd_sd = float(df.loc[bsm_ok, "spread_per_dd_bp"].std() or 1.0)
+        df["merton_rv_z"] = np.where(bsm_ok, ((df["spread_per_dd_bp"] - mu_sd) / sd_sd).round(2), np.nan)
+    else:
+        df["merton_rv_z"] = np.nan
     clean = lambda z: [{k: (None if pd.isna(v) else v) for k, v in rec.items()} for rec in z.to_dict("records")]
     bearish_mask = (
         ((df["model"] == "bsm_merton_1974") & ((df["distance_to_default"] < 2.5) | (df["merton_gap_bp"] > 50.0)))
+        | (df["bond_spread_bp"] >= 1000.0)
         | (df["eq_ret_20d_pct"] < -5.0)
         | (df["vol_ratio_20_60"] > 1.2)
         | (df["eq_dd_252d_pct"] < -20.0)
     )
     bullish_mask = (
-        ((df["model"] == "bsm_merton_1974") & (df["distance_to_default"] > 3.5) & (df["merton_gap_bp"] < -50.0) & (df["bond_spread_bp"] > 150.0))
-        | ((df["model"] == "equity_stress_proxy") & (df["eq_ret_60d_pct"] > 5.0) & (df["bond_spread_bp"] > 150.0))
+        ((df["model"] == "bsm_merton_1974") & (df["distance_to_default"] > 3.5) & (df["bond_spread_bp"] > 150.0) & (df["bond_spread_bp"] < 1000.0))
+        | ((df["model"] == "equity_stress_proxy") & (df["eq_ret_60d_pct"] > 5.0) & (df["bond_spread_bp"] > 150.0) & (df["bond_spread_bp"] < 1000.0))
     )
     df["_is_bsm"] = (df["model"] == "bsm_merton_1974").astype(int)
     bearish = (df[bearish_mask]
                .sort_values(["_is_bsm", "distance_to_default", "merton_score"], ascending=[False, True, True], na_position="last")
                .drop(columns=["_is_bsm"]).head(top))
     bullish = (df[bullish_mask]
-               .sort_values(["_is_bsm", "merton_score"], ascending=[False, False], na_position="last")
+               .sort_values(["_is_bsm", "spread_per_dd_bp", "merton_score"], ascending=[False, False, False], na_position="last")
                .drop(columns=["_is_bsm"]).head(top))
     return {
         "issuers_scored": len(df),
         "bsm_merton_solved": bsm_count,
         "equity_proxy_fallback": len(df) - bsm_count,
         "risk_free_rate_pct": round(rf * 100.0, 2),
+        "pd_basis": "model_implied_risk_neutral_1y",
         "bearish_merton_warnings": clean(bearish),
         "bullish_credit_catchup": clean(bullish),
     }
@@ -269,7 +282,7 @@ def _dur_bucket(d):
 
 def curve_rv_screen(store, fund="HYG", tc_bp=45.0, top=12):
     """Cheap/Rich Curve RV: bond YTW spread vs (sector, rating_tier, duration_bucket) peer median,
-    excluding call-constrained bonds and clearing realistic round-trip cash bid-ask `tc_bp`."""
+    excluding call-constrained bonds and clearing round-trip spread bid-ask hurdle `tc_bp` (in spread bp)."""
     if not store.has_table("bond_spread_hist"):
         return {"note": "no bond_spread_hist"}
     asof = store.q("SELECT max(asof) d FROM bond_spread_hist WHERE fund=?", (fund,))[0]["d"]
@@ -304,7 +317,7 @@ def curve_rv_screen(store, fund="HYG", tc_bp=45.0, top=12):
     cheap = df[df["rich_cheap_bp"] > tc_bp].nlargest(top, "rich_cheap_bp")
     rich = df[df["rich_cheap_bp"] < -tc_bp].nsmallest(top, "rich_cheap_bp")
     return {
-        "fund": fund, "as_of": asof, "tc_hurdle_bp": tc_bp, "bonds_screened": len(df),
+        "fund": fund, "as_of": asof, "tc_hurdle_bp": tc_bp, "tc_hurdle_unit": "spread_bp", "bonds_screened": len(df),
         "cheapest_net_of_cost": fmt(cheap),
         "richest_net_of_cost": fmt(rich),
     }

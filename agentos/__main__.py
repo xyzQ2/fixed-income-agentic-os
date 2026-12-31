@@ -13,10 +13,11 @@ from .llm import LLM
 from .store import Store
 
 p = argparse.ArgumentParser(prog="agentos")
-p.add_argument("cmd", choices=["ingest", "cycle", "reevaluate", "serve", "agency", "schedule", "verify-audit", "migrate-pg", "ledger"])
+p.add_argument("cmd", choices=["ingest", "cycle", "reevaluate", "serve", "agency", "schedule", "verify-audit", "migrate-pg", "ledger", "portfolio", "credit-desk", "recommendations"])
+p.add_argument("--sync", action="store_true", help="recommendations: persist deduplicated PM Trade Memos to trade_memos")
 p.add_argument("--reason", help="reevaluate: why the evaluation pipeline changed")
 p.add_argument("--offline", action="store_true", help="use data snapshots only")
-p.add_argument("--only", choices=["fred", "rates", "etf", "finra", "dtcc", "nport", "refdata", "ratings", "fundamentals", "social", "equity"],
+p.add_argument("--only", choices=["fred", "rates", "etf", "finra", "dtcc", "nport", "refdata", "ratings", "fundamentals", "social", "equity", "trace"],
                help="ingest: run only one subsystem")
 p.add_argument("--submissions", type=int, default=3)
 p.add_argument("--docs", type=int, default=60)
@@ -84,6 +85,9 @@ elif a.cmd == "ingest":
     elif a.only == "equity":
         from .cross_sectional import ingest_equity_history
         print({"equity": ingest_equity_history(s, offline=a.offline)})
+    elif a.only == "trace":
+        from . import trace_pricing as TP
+        print({"trace": TP.ingest_default_universe(s, offline=a.offline)})
     else:
         print(ingest_all(s, offline=a.offline))
 elif a.cmd == "verify-audit":
@@ -94,6 +98,29 @@ elif a.cmd == "ledger":
     s = _open_store()
     res = record_live_ledger(s, R.Frame(s))
     print(json.dumps({**res, **ledger_summary(s, limit=50)}, indent=2))
+elif a.cmd == "portfolio":
+    from .portfolio import portfolio_report
+    from . import research as R
+    s = _open_store()
+    print(json.dumps(portfolio_report(s, R.Frame(s)), indent=2, default=str))
+elif a.cmd == "credit-desk":
+    from . import credit_desk as CD, trace_pricing as TP
+    s = _open_store()
+    print(json.dumps({
+        "single_name_curves": CD.single_name_credit_curves(s, limit=20),
+        "tmt_refi_rv": CD.tmt_refi_rv_screen(s),
+        "tmt_refi_event_study": CD.tmt_refi_event_study(s),
+        "nport_bond_refi_study": CD.nport_bond_refi_event_study(s),
+        "trace_tmt_refi_study": TP.trace_tmt_refi_event_study(s),
+        "trace_dynamic_tenor_rolled_curves": TP.trace_dynamic_tenor_rolled_curve_backtest(s),
+        "trace_curve_backtest_fixed_ref": TP.trace_single_name_curve_backtest(s, TP.default_curve_pairs(s)),
+    }, indent=2, default=str))
+elif a.cmd == "recommendations":
+    from .recommendations import generate_desk_recommendations, sync_desk_trade_memos
+    from . import research as R
+    s = _open_store()
+    res = sync_desk_trade_memos(s, R.Frame(s)) if a.sync else generate_desk_recommendations(s, R.Frame(s))
+    print(json.dumps(res, indent=2, default=str))
 elif a.cmd == "migrate-pg":
     if not a.pg_url:
         p.error("migrate-pg needs --pg-url")

@@ -27,19 +27,63 @@ from .data import EDGAR_DESC, FRED
 from .etf import ETF_DESC
 from .rates import RATES_DESC
 
+CARRY_ROLL_DESC = {
+    "CARRY_UST_2Y": "2Y UST minus Fed Funds rate % (2Y carry vs overnight funding)",
+    "CARRY_UST_10Y": "10Y UST minus Fed Funds rate % (10Y carry vs overnight funding)",
+    "ROLL_2S5S": "5Y minus 2Y UST slope % (belly roll-down)",
+    "ROLL_5S10S": "10Y minus 5Y UST slope % (5s10s roll-down)",
+    "ROLL_10S30S": "30Y minus 10Y UST slope % (long-end roll-down)",
+    "UST_FLY_2_5_10": "2*DGS5 - DGS2 - DGS10 % (2s5s10s belly butterfly curvature)",
+    # Front-end steepeners vs belly/long flatteners & DV01-neutral curve boxes
+    "T3Y1Y": "3Y minus 1Y UST slope % (1s3s front-end steepener/flattener)",
+    "T5Y2Y": "5Y minus 2Y UST slope % (2s5s front-end steepener/flattener)",
+    "T5Y3Y": "5Y minus 3Y UST slope % (3s5s front-end steepener/flattener)",
+    "T7Y5Y": "7Y minus 5Y UST slope % (5s7s belly steepener/flattener)",
+    "T10Y5Y": "10Y minus 5Y UST slope % (5s10s belly-to-long steepener/flattener)",
+    "BOX_2S5S_5S10S": "(5Y-2Y) minus (10Y-5Y) UST box % (2s5s steepener vs 5s10s flattener = 2*5Y - 2Y - 10Y)",
+    "BOX_1S3S_5S10S": "(3Y-1Y) minus (10Y-5Y) UST box % (1s3s steepener vs 5s10s flattener)",
+    "BOX_3S5S_5S7S": "(5Y-3Y) minus (7Y-5Y) UST box % (3s5s steepener vs 5s7s flattener = 2*5Y - 3Y - 7Y)",
+    # Ex-ante PIT annualized Carry + Roll-Down Decay (bp/yr per DV01 unit, positive = steepener/box earns decay)
+    "CR_DECAY_1S3S": "Ex-ante PIT carry + roll-down decay of 1s3s steepener (bp/yr per DV01)",
+    "CR_DECAY_2S5S": "Ex-ante PIT carry + roll-down decay of 2s5s steepener (bp/yr per DV01)",
+    "CR_DECAY_3S5S": "Ex-ante PIT carry + roll-down decay of 3s5s steepener (bp/yr per DV01)",
+    "CR_DECAY_5S7S": "Ex-ante PIT carry + roll-down decay of 5s7s flattener (bp/yr per DV01)",
+    "CR_DECAY_5S10S": "Ex-ante PIT carry + roll-down decay of 5s10s flattener (bp/yr per DV01)",
+    "CR_DECAY_2S10S": "Ex-ante PIT carry + roll-down decay of DV01-neutral 2s10s flattener (bp/yr per DV01)",
+    "CR_DECAY_BOX_2S5S_5S10S": "Ex-ante PIT carry + roll-down decay of 2s5s steepener vs 5s10s flattener box (bp/yr per DV01)",
+    "CR_DECAY_BOX_1S3S_5S10S": "Ex-ante PIT carry + roll-down decay of 1s3s steepener vs 5s10s flattener box (bp/yr per DV01)",
+    "CR_DECAY_BOX_3S5S_5S7S": "Ex-ante PIT carry + roll-down decay of 3s5s steepener vs 5s7s flattener box (bp/yr per DV01)",
+}
 FINRA_DESC = json.loads(FINRA_FEATURES.read_text()) if FINRA_FEATURES.exists() else {}  # set at FINRA ingest
-FEATURES = {**FRED, **EDGAR_DESC, **CREDIT_DESC, **ETF_DESC, **RATES_DESC, **FINRA_DESC}
+FEATURES = {**FRED, **EDGAR_DESC, **CREDIT_DESC, **ETF_DESC, **RATES_DESC, **CARRY_ROLL_DESC, **FINRA_DESC}
 COUNTS = set(EDGAR_DESC) | COUNT_SERIES  # event counts, lagged at ingest
 FRED_IDS = list(FRED)
 TARGETS = [
-    "DGS2", "DGS10", "DGS30", "T10Y2Y", "BAA10Y", "AAA10Y",
+    "DGS2", "DGS10", "DGS30", "T10Y2Y",
+    "T3Y1Y", "T5Y2Y", "T5Y3Y", "T7Y5Y", "T10Y5Y",
+    "BOX_2S5S_5S10S", "BOX_1S3S_5S10S", "BOX_3S5S_5S7S",
+    "BAA10Y", "AAA10Y",
     "BAMLC0A0CM", "BAMLC0A3CA", "BAMLC0A4CBBB",
     "BAMLH0A0HYM2", "BAMLH0A1HYBB", "BAMLH0A2HYB", "BAMLH0A3HYC",
     "HY_CCC_BB_SPREAD", "HY_IG_OAS_SPREAD",
     "CDX_IG_5Y", "SOFR_SPREAD_10Y",
     "ETF_HY_XS_UST", "ETF_IG_XS_UST",
+    "ETF_IG_CURVE_2S5S_5S10S", "ETF_IG_CURVE_5S10S_LONG",
+    "ETF_HY_CURVE_FRONT_BROAD", "ETF_FA_VS_HY", "ETF_HY_LOAN_BASIS", "ETF_LOAN_XS_CASH",
 ]
-TRANSFORMS = {"level_z": "rolling z-score of level over window",
+# Liquid tradable instruments for live autonomous discovery & multi-signal portfolio construction:
+# Treasury outrights, 1s3s/2s5s/3s5s/5s7s/5s10s/2s10s curve trades & boxes, CDX IG, and duration-matched IG/HY/loan ETFs.
+TRADABLE_TARGETS = [
+    "T10Y2Y", "T3Y1Y", "T5Y2Y", "T5Y3Y", "T7Y5Y", "T10Y5Y",
+    "BOX_2S5S_5S10S", "BOX_1S3S_5S10S", "BOX_3S5S_5S7S",
+    "DGS2", "DGS10", "DGS30",
+    "CDX_IG_5Y", "ETF_IG_XS_UST", "ETF_HY_XS_UST",
+    "ETF_IG_CURVE_2S5S_5S10S", "ETF_IG_CURVE_5S10S_LONG",
+    "ETF_HY_CURVE_FRONT_BROAD", "ETF_FA_VS_HY", "ETF_HY_LOAN_BASIS", "ETF_LOAN_XS_CASH",
+]
+LEGACY_INDEX_TARGETS = [t for t in TARGETS if t not in TRADABLE_TARGETS]
+TRANSFORMS = {"level": "raw lagged level (e.g. ex-ante carry+roll decay sign or spread level)",
+              "level_z": "rolling z-score of level over window",
               "change": "change over window (bp for rates/spreads, count-sum for EDGAR series)",
               "change_z": "z-score of window-change vs its own 1y history"}
 WINDOWS = [5, 20, 60, 120, 250]
@@ -58,8 +102,9 @@ FAMILY = {
     **{k: "rates" for k in ("SOFR_SWAP_1Y", "SOFR_SWAP_2Y", "SOFR_SWAP_5Y", "SOFR_SWAP_10Y", "SOFR_SWAP_30Y")},
     # Dealer inventory
     **{k: "dealer" for k in ("PD_HY_CORP", "PD_IG_CORP", "PD_CORP_TOT", "PD_UST_TOT")},
-    # Curve, vol, credit, equity, macro, commodity
+    # Curve, carry/roll, vol, credit, equity, macro, commodity
     "T10Y2Y": "curve", "T10Y3M": "curve", "VIXCLS": "vol",
+    **{k: "carry_roll" for k in CARRY_ROLL_DESC},
     **{k: "credit" for k in ("BAA10Y", "AAA10Y", "BAMLC0A0CM", "BAMLH0A0HYM2", "BAMLH0A1HYBB", "BAMLH0A2HYB",
                              "BAMLH0A3HYC", "BAMLH0A0HYM2EY", "BAMLHYH0A0HYM2TRIV", "BAMLC0A3CA", "BAMLC0A4CBBB",
                              "HY_CCC_BB_SPREAD", "HY_IG_OAS_SPREAD", "DRTSCILM")},
@@ -69,7 +114,9 @@ FAMILY = {
     # ETF flows & total returns
     **{k: "etf_flow" for k in ("ETF_IG_FLOW_SPDR", "ETF_HY_FLOW_SPDR", "ETF_LOAN_FLOW_SPDR", "ETF_ANGL_PREMDISC")},
     **{k: "etf_return" for k in ("ETF_TR_HYG", "ETF_TR_JNK", "ETF_TR_LQD", "ETF_TR_TLT", "ETF_TR_IEF", "ETF_TR_SHY",
-                                 "ETF_HY_XS_UST", "ETF_IG_XS_UST", "ETF_HY_IG_TR")},
+                                 "ETF_HY_XS_UST", "ETF_IG_XS_UST", "ETF_HY_IG_TR",
+                                 "ETF_IG_CURVE_2S5S_5S10S", "ETF_IG_CURVE_5S10S_LONG",
+                                 "ETF_HY_CURVE_FRONT_BROAD", "ETF_FA_VS_HY", "ETF_HY_LOAN_BASIS", "ETF_LOAN_XS_CASH")},
     # CDS, regulatory, filings, TRACE
     "CDX_IG_5Y": "cds", "CDX_HY_PX": "cds", "CDX_CASH_BASIS": "cds",
     "CDX_IG_VOL": "cds_flow", "CDX_HY_VOL": "cds_flow", "SNCDS_VOL": "cds_flow",
@@ -93,6 +140,11 @@ PUB_LAG_BDAYS = {
     "NFCI": 5,            # Weekly Chicago Fed NFCI: published Wednesday for prior Friday
     "STLFSI4": 5,         # Weekly St. Louis Fed FSI
     "WRESBAL": 5,         # Weekly H.4.1 Fed reserve balances (Thursday for prior Wednesday)
+    "OFR_FSI": 2,         # US Treasury OFR Financial Stress Index: official 2-business-day release lag
+    "OFR_FSI_CREDIT": 2,
+    "OFR_FSI_FUNDING": 2,
+    "OFR_FSI_VOL": 2,
+    "OFR_FSI_SAFE": 2,
 }
 
 # Forward-fill limits by release cadence (business days)
@@ -123,7 +175,16 @@ TARGET_META = {
     "DGS2": {"kind": "rate_pct", "duration": 1.9, "tenor": 2.0, "tc_bp": 1.5, "default_drag_bp": 0.0, "tc_cap": 2.0},
     "DGS10": {"kind": "rate_pct", "duration": 8.2, "tenor": 10.0, "tc_bp": 2.5, "default_drag_bp": 0.0, "tc_cap": 2.0},
     "DGS30": {"kind": "rate_pct", "duration": 16.5, "tenor": 30.0, "tc_bp": 4.0, "default_drag_bp": 0.0, "tc_cap": 2.0},
-    "T10Y2Y": {"kind": "rate_pct", "duration": 6.3, "tenor": 8.0, "tc_bp": 3.0, "default_drag_bp": 0.0, "tc_cap": 2.0},
+    # DV01-neutral curve steepeners/flatteners & boxes: gross-notional-scaled TC, multi_leg=True (no single-bond parallel conv)
+    "T10Y2Y": {"kind": "rate_pct", "duration": 8.2, "tenor": 10.0, "tc_bp": 4.0, "default_drag_bp": 0.0, "tc_cap": 2.0, "multi_leg": True},
+    "T3Y1Y": {"kind": "rate_pct", "duration": 2.8, "tenor": 3.0, "tc_bp": 3.0, "default_drag_bp": 0.0, "tc_cap": 2.0, "multi_leg": True},
+    "T5Y2Y": {"kind": "rate_pct", "duration": 4.5, "tenor": 5.0, "tc_bp": 3.5, "default_drag_bp": 0.0, "tc_cap": 2.0, "multi_leg": True},
+    "T5Y3Y": {"kind": "rate_pct", "duration": 4.5, "tenor": 5.0, "tc_bp": 3.5, "default_drag_bp": 0.0, "tc_cap": 2.0, "multi_leg": True},
+    "T7Y5Y": {"kind": "rate_pct", "duration": 6.1, "tenor": 7.0, "tc_bp": 4.0, "default_drag_bp": 0.0, "tc_cap": 2.0, "multi_leg": True},
+    "T10Y5Y": {"kind": "rate_pct", "duration": 8.2, "tenor": 10.0, "tc_bp": 4.5, "default_drag_bp": 0.0, "tc_cap": 2.0, "multi_leg": True},
+    "BOX_2S5S_5S10S": {"kind": "rate_pct", "duration": 4.5, "tenor": 5.0, "tc_bp": 6.5, "default_drag_bp": 0.0, "tc_cap": 2.0, "multi_leg": True},
+    "BOX_1S3S_5S10S": {"kind": "rate_pct", "duration": 4.5, "tenor": 5.0, "tc_bp": 7.5, "default_drag_bp": 0.0, "tc_cap": 2.0, "multi_leg": True},
+    "BOX_3S5S_5S7S": {"kind": "rate_pct", "duration": 4.5, "tenor": 5.0, "tc_bp": 6.0, "default_drag_bp": 0.0, "tc_cap": 2.0, "multi_leg": True},
     "BAA10Y": {"kind": "spread_pct", "duration": 7.0, "tenor": 9.0, "tc_bp": 20.0, "default_drag_bp": 20.0, "tc_cap": 3.5},
     "AAA10Y": {"kind": "spread_pct", "duration": 8.0, "tenor": 10.0, "tc_bp": 15.0, "default_drag_bp": 5.0, "tc_cap": 3.0},
     "BAMLC0A0CM": {"kind": "spread_pct", "duration": 7.0, "tenor": 9.0, "tc_bp": 18.0, "default_drag_bp": 15.0, "tc_cap": 3.5},
@@ -133,35 +194,46 @@ TARGET_META = {
     "BAMLH0A1HYBB": {"kind": "spread_pct", "duration": 4.1, "tenor": 5.5, "tc_bp": 28.0, "default_drag_bp": 45.0, "tc_cap": 3.5},
     "BAMLH0A2HYB": {"kind": "spread_pct", "duration": 3.6, "tenor": 4.8, "tc_bp": 40.0, "default_drag_bp": 160.0, "tc_cap": 3.5},
     "BAMLH0A3HYC": {"kind": "spread_pct", "duration": 3.0, "tenor": 4.0, "tc_bp": 60.0, "default_drag_bp": 400.0, "tc_cap": 4.0},
-    "HY_CCC_BB_SPREAD": {"kind": "spread_pct", "duration": 3.5, "tenor": 4.5, "tc_bp": 45.0, "default_drag_bp": 355.0, "tc_cap": 4.0},
-    "HY_IG_OAS_SPREAD": {"kind": "spread_pct", "duration": 4.5, "tenor": 6.0, "tc_bp": 25.0, "default_drag_bp": 105.0, "tc_cap": 3.5},
+    "HY_CCC_BB_SPREAD": {"kind": "spread_pct", "duration": 3.5, "tenor": 4.5, "tc_bp": 45.0, "default_drag_bp": 355.0, "tc_cap": 4.0, "multi_leg": True},
+    "HY_IG_OAS_SPREAD": {"kind": "spread_pct", "duration": 4.5, "tenor": 6.0, "tc_bp": 25.0, "default_drag_bp": 105.0, "tc_cap": 3.5, "multi_leg": True},
     "CDX_IG_5Y": {"kind": "spread_bp", "duration": 4.5, "tenor": 5.0, "tc_bp": 3.0, "default_drag_bp": 12.0, "tc_cap": 2.0},
-    "SOFR_SPREAD_10Y": {"kind": "spread_bp", "duration": 8.0, "tenor": 10.0, "tc_bp": 3.0, "default_drag_bp": 0.0, "tc_cap": 2.0},
-    "ETF_HY_XS_UST": {"kind": "tr_index", "duration": 1.0, "tenor": 1.0, "tc_bp": 4.0, "default_drag_bp": 0.0, "tc_cap": 2.5},
-    "ETF_IG_XS_UST": {"kind": "tr_index", "duration": 1.0, "tenor": 1.0, "tc_bp": 3.0, "default_drag_bp": 0.0, "tc_cap": 2.0},
+    "SOFR_SPREAD_10Y": {"kind": "spread_bp", "duration": 8.0, "tenor": 10.0, "tc_bp": 3.0, "default_drag_bp": 0.0, "tc_cap": 2.0, "multi_leg": True},
+    "ETF_HY_XS_UST": {"kind": "tr_index", "duration": 1.0, "tenor": 1.0, "tc_bp": 4.5, "default_drag_bp": 0.0, "tc_cap": 2.5},
+    "ETF_IG_XS_UST": {"kind": "tr_index", "duration": 1.0, "tenor": 1.0, "tc_bp": 3.5, "default_drag_bp": 0.0, "tc_cap": 2.0},
+    "ETF_IG_CURVE_2S5S_5S10S": {"kind": "tr_index", "duration": 1.0, "tenor": 1.0, "tc_bp": 7.0, "default_drag_bp": 0.0, "tc_cap": 2.0},
+    "ETF_IG_CURVE_5S10S_LONG": {"kind": "tr_index", "duration": 1.0, "tenor": 1.0, "tc_bp": 8.0, "default_drag_bp": 0.0, "tc_cap": 2.0},
+    "ETF_HY_CURVE_FRONT_BROAD": {"kind": "tr_index", "duration": 1.0, "tenor": 1.0, "tc_bp": 9.0, "default_drag_bp": 0.0, "tc_cap": 2.5},
+    "ETF_FA_VS_HY": {"kind": "tr_index", "duration": 1.0, "tenor": 1.0, "tc_bp": 7.0, "default_drag_bp": 0.0, "tc_cap": 2.5},
+    "ETF_HY_LOAN_BASIS": {"kind": "tr_index", "duration": 1.0, "tenor": 1.0, "tc_bp": 9.0, "default_drag_bp": 0.0, "tc_cap": 2.5},
+    "ETF_LOAN_XS_CASH": {"kind": "tr_index", "duration": 1.0, "tenor": 1.0, "tc_bp": 5.0, "default_drag_bp": 0.0, "tc_cap": 2.5},
 }
 
 _enum = lambda xs: {"type": "string", "enum": list(xs)}
-SPEC_SCHEMA = {
-    "type": "object", "additionalProperties": False,
-    "required": ["target", "horizon", "feature", "transform", "window", "direction", "regime"],
-    "properties": {
-        "target": _enum(TARGETS), "horizon": {"type": "integer", "enum": HORIZONS},
-        "feature": _enum(FEATURES), "transform": _enum(TRANSFORMS), "window": {"type": "integer", "enum": WINDOWS},
-        "direction": {"type": "integer", "enum": [1, -1],
-                      "description": "+1: high signal predicts target RISES over horizon; -1: predicts it FALLS"},
-        "regime": {"anyOf": [{"type": "null"}, {
-            "type": "object", "additionalProperties": False,
-            "required": ["feature", "transform", "window", "op", "threshold"],
-            "properties": {"feature": _enum(FEATURES), "transform": _enum(TRANSFORMS),
-                           "window": {"type": "integer", "enum": WINDOWS}, "op": _enum(OPS),
-                           "threshold": {"type": "number"}}}],
-            "description": "optional regime filter: only evaluate dates where transform(feature) op threshold"},
-    },
-}
+def _make_spec_schema(target_list):
+    return {
+        "type": "object", "additionalProperties": False,
+        "required": ["target", "horizon", "feature", "transform", "window", "direction", "regime"],
+        "properties": {
+            "target": _enum(target_list), "horizon": {"type": "integer", "enum": HORIZONS},
+            "feature": _enum(FEATURES), "transform": _enum(TRANSFORMS), "window": {"type": "integer", "enum": WINDOWS},
+            "direction": {"type": "integer", "enum": [1, -1],
+                          "description": "+1: high signal predicts target RISES over horizon; -1: predicts it FALLS"},
+            "regime": {"anyOf": [{"type": "null"}, {
+                "type": "object", "additionalProperties": False,
+                "required": ["feature", "transform", "window", "op", "threshold"],
+                "properties": {"feature": _enum(FEATURES), "transform": _enum(TRANSFORMS),
+                               "window": {"type": "integer", "enum": WINDOWS}, "op": _enum(OPS),
+                               "threshold": {"type": "number"}}}],
+                "description": "optional regime filter: only evaluate dates where transform(feature) op threshold"},
+        },
+    }
 
 
-def validate(spec):
+SPEC_SCHEMA = _make_spec_schema(TARGETS)
+TRADABLE_SPEC_SCHEMA = _make_spec_schema(TRADABLE_TARGETS)
+
+
+def validate(spec, tradable_only=False):
     """Trust boundary: re-check everything even with strict tool schemas."""
     def check(d, allowed, where):
         if not isinstance(d, dict) or set(d) != set(allowed):
@@ -177,7 +249,8 @@ def validate(spec):
     if not isinstance(spec, dict):
         raise ValueError("spec must be an object")
     top = {k: v for k, v in spec.items() if k != "regime"}
-    check(top, {"target": TARGETS, "horizon": HORIZONS, "feature": FEATURES, "transform": TRANSFORMS,
+    allowed_targets = TRADABLE_TARGETS if tradable_only else TARGETS
+    check(top, {"target": allowed_targets, "horizon": HORIZONS, "feature": FEATURES, "transform": TRANSFORMS,
                 "window": WINDOWS, "direction": [1, -1]}, "spec (besides regime)")
     if "regime" not in spec:
         raise ValueError("spec.regime is required (null for none)")
@@ -241,6 +314,66 @@ class Frame:
         for sid, lim in _FFILL_LIMIT.items():
             if sid in w.columns:
                 w_filled[sid] = w[sid].ffill(limit=lim)
+        # Derived PIT carry/roll/butterfly features & curve boxes (lagged by pub_lag=1 inside transform(), strictly causal)
+        if {"DGS2", "DFF"} <= set(w_filled.columns):
+            w_filled["CARRY_UST_2Y"] = w_filled["DGS2"] - w_filled["DFF"]
+        if {"DGS10", "DFF"} <= set(w_filled.columns):
+            w_filled["CARRY_UST_10Y"] = w_filled["DGS10"] - w_filled["DFF"]
+        if {"DGS5", "DGS2"} <= set(w_filled.columns):
+            w_filled["ROLL_2S5S"] = w_filled["DGS5"] - w_filled["DGS2"]
+            w_filled["T5Y2Y"] = w_filled["DGS5"] - w_filled["DGS2"]
+        if {"DGS3", "DGS1"} <= set(w_filled.columns):
+            w_filled["T3Y1Y"] = w_filled["DGS3"] - w_filled["DGS1"]
+        if {"DGS5", "DGS3"} <= set(w_filled.columns):
+            w_filled["T5Y3Y"] = w_filled["DGS5"] - w_filled["DGS3"]
+        if {"DGS7", "DGS5"} <= set(w_filled.columns):
+            w_filled["T7Y5Y"] = w_filled["DGS7"] - w_filled["DGS5"]
+        if {"DGS10", "DGS5"} <= set(w_filled.columns):
+            w_filled["ROLL_5S10S"] = w_filled["DGS10"] - w_filled["DGS5"]
+            w_filled["T10Y5Y"] = w_filled["DGS10"] - w_filled["DGS5"]
+        if {"DGS30", "DGS10"} <= set(w_filled.columns):
+            w_filled["ROLL_10S30S"] = w_filled["DGS30"] - w_filled["DGS10"]
+        if {"DGS2", "DGS5", "DGS10"} <= set(w_filled.columns):
+            fly = 2.0 * w_filled["DGS5"] - w_filled["DGS2"] - w_filled["DGS10"]
+            w_filled["UST_FLY_2_5_10"] = fly
+            w_filled["BOX_2S5S_5S10S"] = fly
+        if {"DGS1", "DGS3", "DGS5", "DGS10"} <= set(w_filled.columns):
+            w_filled["BOX_1S3S_5S10S"] = (w_filled["DGS3"] - w_filled["DGS1"]) - (w_filled["DGS10"] - w_filled["DGS5"])
+        if {"DGS3", "DGS5", "DGS7"} <= set(w_filled.columns):
+            w_filled["BOX_3S5S_5S7S"] = 2.0 * w_filled["DGS5"] - w_filled["DGS3"] - w_filled["DGS7"]
+
+        # Ex-ante annualized Carry + Roll-Down Decay per 1 DV01 unit for each Treasury tenor (bp/yr, unlagged here -> lagged 1d in transform())
+        fund_raw = w_filled["SOFR"].combine_first(w_filled["DFF"]) if {"SOFR", "DFF"} <= set(w_filled.columns) else (
+            w_filled["DFF"] if "DFF" in w_filled.columns else pd.Series(0.0, index=w_filled.index))
+        prev_tenor = {1: ("DGS3MO", 0.75), 2: ("DGS1", 1.0), 3: ("DGS2", 1.0), 5: ("DGS3", 2.0), 7: ("DGS5", 2.0), 10: ("DGS7", 3.0)}
+        cr_leg = {}
+        for T, (psid, dt) in prev_tenor.items():
+            tsid = f"DGS{T}"
+            if tsid in w_filled.columns:
+                y = w_filled[tsid]
+                D = _par_mod_duration(y, float(T), float(T) * 0.85).clip(lower=0.5)
+                carry_ann = (y - fund_raw) * 100.0
+                roll_ann = (D * ((y - w_filled[psid]) / dt) * 100.0) if psid in w_filled.columns else 0.0
+                cr_leg[T] = (carry_ann + roll_ann) / D  # annualized bp/yr per 1 unit of DV01 for a LONG tenor T bond
+        if {1, 3} <= set(cr_leg):
+            w_filled["CR_DECAY_1S3S"] = cr_leg[1] - cr_leg[3]
+        if {2, 5} <= set(cr_leg):
+            w_filled["CR_DECAY_2S5S"] = cr_leg[2] - cr_leg[5]
+        if {3, 5} <= set(cr_leg):
+            w_filled["CR_DECAY_3S5S"] = cr_leg[3] - cr_leg[5]
+        if {5, 7} <= set(cr_leg):
+            w_filled["CR_DECAY_5S7S"] = cr_leg[7] - cr_leg[5]   # flattener (long 7Y / short 5Y) decay
+        if {5, 10} <= set(cr_leg):
+            w_filled["CR_DECAY_5S10S"] = cr_leg[10] - cr_leg[5]  # flattener (long 10Y / short 5Y) decay
+        if {2, 10} <= set(cr_leg):
+            w_filled["CR_DECAY_2S10S"] = cr_leg[10] - cr_leg[2]  # DV01-neutral 2s10s flattener decay
+        if {2, 5, 10} <= set(cr_leg):
+            w_filled["CR_DECAY_BOX_2S5S_5S10S"] = (cr_leg[2] - cr_leg[5]) + (cr_leg[10] - cr_leg[5])
+        if {1, 3, 5, 10} <= set(cr_leg):
+            w_filled["CR_DECAY_BOX_1S3S_5S10S"] = (cr_leg[1] - cr_leg[3]) + (cr_leg[10] - cr_leg[5])
+        if {3, 5, 7} <= set(cr_leg):
+            w_filled["CR_DECAY_BOX_3S5S_5S7S"] = (cr_leg[3] - cr_leg[5]) + (cr_leg[7] - cr_leg[5])
+        self._cr_leg = cr_leg
         self.w = w_filled
 
     def transform(self, sid, kind, window):
@@ -250,7 +383,9 @@ class Frame:
         z = lambda v, n: (v - v.rolling(n).mean()) / v.rolling(n).std()
         if sid in COUNTS:  # event counts: base quantity is the rolling count over window
             c = x.rolling(window).sum()
-            return {"change": c, "level_z": z(c, 250), "change_z": z(c - c.shift(window), 250)}[kind]
+            return {"level": c, "change": c, "level_z": z(c, 250), "change_z": z(c - c.shift(window), 250)}[kind]
+        if kind == "level":
+            return x
         if kind == "level_z":
             return z(x, window)
         d = (x - x.shift(window)) * (100.0 if "%" in FEATURES[sid] else 1.0)  # % -> bp
@@ -271,10 +406,19 @@ class Frame:
             return pd.Series(1.0, index=self.w.index)
         if sid in ("DGS2", "DGS10", "DGS30") and sid in self.w:
             return _par_mod_duration(self.w[sid].shift(1), meta["tenor"], meta["duration"])
-        if sid == "T10Y2Y" and "DGS10" in self.w and "DGS2" in self.w:
-            d10 = _par_mod_duration(self.w["DGS10"].shift(1), 10.0, 8.2)
-            d2 = _par_mod_duration(self.w["DGS2"].shift(1), 2.0, 1.9)
-            return (d10 - d2).clip(lower=1.0)
+        if sid == "T10Y2Y" and "DGS10" in self.w:
+            # DV01-neutral 2s10s steepener/flattener per $1 of 10Y notional hedged by (D10/D2) of 2Y notional:
+            # parallel shifts cancel, leaving return sensitivity D10 * (Delta y10 - Delta y2) = D10 * Delta(T10Y2Y).
+            return _par_mod_duration(self.w["DGS10"].shift(1), 10.0, 8.2)
+        _curve_anchor = {
+            "T3Y1Y": ("DGS3", 3.0, 2.8), "T5Y2Y": ("DGS5", 5.0, 4.5), "T5Y3Y": ("DGS5", 5.0, 4.5),
+            "T7Y5Y": ("DGS7", 7.0, 6.1), "T10Y5Y": ("DGS10", 10.0, 8.2),
+            "BOX_2S5S_5S10S": ("DGS5", 5.0, 4.5), "BOX_1S3S_5S10S": ("DGS5", 5.0, 4.5), "BOX_3S5S_5S7S": ("DGS5", 5.0, 4.5),
+        }
+        if sid in _curve_anchor:
+            asid, aten, adef = _curve_anchor[sid]
+            if asid in self.w:
+                return _par_mod_duration(self.w[asid].shift(1), aten, adef)
         if meta["kind"] == "spread_pct":
             base_y = self.w["DGS5"].shift(1) if "HY" in sid and "DGS5" in self.w else (
                 self.w["DGS10"].shift(1) if "DGS10" in self.w else None)
@@ -283,10 +427,10 @@ class Frame:
                 return _par_mod_duration(base_y + sp.clip(lower=0.0), meta["tenor"], meta["duration"])
         return pd.Series(float(meta["duration"]), index=self.w.index)
 
-    def tc_series(self, sid):
-        """Regime-dependent one-way bid-ask cost in return bp, scaled by lagged VIX stress."""
+    def tc_series(self, sid, tc_mult=1.0):
+        """Regime-dependent one-way bid-ask cost in return bp, scaled by lagged VIX stress and optional sensitivity `tc_mult`."""
         meta = TARGET_META.get(sid, {"tc_bp": 0.0, "tc_cap": 2.0})
-        base = float(meta["tc_bp"])
+        base = float(meta["tc_bp"]) * float(tc_mult)
         cap = float(meta.get("tc_cap", 2.0))
         if "VIXCLS" not in self.w or base <= 0.0:
             return pd.Series(base, index=self.w.index)
@@ -294,21 +438,55 @@ class Frame:
         mult = (1.0 + ((vix - 20.0).clip(lower=0.0) / 20.0)).clip(lower=1.0, upper=cap)
         return base * mult
 
-    def carry_series(self, sid, h):
+    def carry_series(self, sid, h, default_drag_mult=1.0):
         """Per-horizon carry/financing adjustment in return bp for a LONG-risk (-1 in yield/spread space) position,
         net of expected annualized default/downgrade drag for credit targets."""
         meta = TARGET_META.get(sid, {"kind": "rate_pct", "default_drag_bp": 0.0})
         if meta["kind"] == "tr_index":
             return pd.Series(0.0, index=self.w.index)
         lvl = self.w[sid].shift(1)  # lagged PIT level
-        drag_bp = float(meta.get("default_drag_bp", 0.0)) * (h / 252.0)
+        drag_bp = float(meta.get("default_drag_bp", 0.0)) * float(default_drag_mult) * (h / 252.0)
         if meta["kind"] == "spread_pct":
             return (lvl * 100.0 * (h / 252.0) - drag_bp).fillna(0.0)
         if meta["kind"] == "spread_bp":
             return (lvl * (h / 252.0) - drag_bp).fillna(0.0)
-        # 2s10s slope carry: long 10Y / short 2Y earns (DGS10 - DGS2)
+        # DV01-neutral 2s10s flattener (pos=-1): long $1 of 10Y, short (D10/D2) of 2Y.
+        # Uses exact DV01-neutral carry+roll (CR_DECAY_2S10S * D10), falling back to DV01-neutral yield carry
+        # ((y10 - fund) - (D10/D2)*(y2 - fund)) when roll-down anchors are unavailable.
         if sid == "T10Y2Y":
-            return (lvl * 100.0 * (h / 252.0)).fillna(0.0)
+            dur10 = self.duration_series("T10Y2Y")
+            if "CR_DECAY_2S10S" in self.w:
+                cr210 = self.w["CR_DECAY_2S10S"].shift(1) * dur10 * (h / 252.0)
+                if {"DGS10", "DGS2"} <= set(self.w.columns):
+                    fund = self.w["SOFR"].combine_first(self.w["DFF"]).shift(1) if "SOFR" in self.w and "DFF" in self.w else (
+                        self.w["DFF"].shift(1) if "DFF" in self.w else 0.0)
+                    d2 = _par_mod_duration(self.w["DGS2"].shift(1), 2.0, 1.9).clip(lower=0.5)
+                    yc = ((self.w["DGS10"].shift(1) - fund) - (dur10 / d2) * (self.w["DGS2"].shift(1) - fund)) * 100.0 * (h / 252.0)
+                    return cr210.combine_first(yc).fillna(0.0)
+                return cr210.fillna(0.0)
+            if {"DGS10", "DGS2"} <= set(self.w.columns):
+                fund = self.w["SOFR"].combine_first(self.w["DFF"]).shift(1) if "SOFR" in self.w and "DFF" in self.w else (
+                    self.w["DFF"].shift(1) if "DFF" in self.w else 0.0)
+                d2 = _par_mod_duration(self.w["DGS2"].shift(1), 2.0, 1.9).clip(lower=0.5)
+                return (((self.w["DGS10"].shift(1) - fund) - (dur10 / d2) * (self.w["DGS2"].shift(1) - fund)) * 100.0 * (h / 252.0)).fillna(0.0)
+            return pd.Series(0.0, index=self.w.index)
+        # DV01-neutral curve steepeners/flatteners & boxes: explicit yield carry + local roll-down decay
+        # (carry_series returns the carry+roll earned by pos=-1, so -pos*carry gives exact carry+roll for pos=+1)
+        _decay_map = {
+            "T3Y1Y": ("CR_DECAY_1S3S", -1.0),    # pos=+1 steepener earns +CR_DECAY_1S3S -> pos=-1 earns -CR_DECAY_1S3S
+            "T5Y2Y": ("CR_DECAY_2S5S", -1.0),
+            "T5Y3Y": ("CR_DECAY_3S5S", -1.0),
+            "T7Y5Y": ("CR_DECAY_5S7S", +1.0),    # CR_DECAY_5S7S is flattener (pos=-1) decay
+            "T10Y5Y": ("CR_DECAY_5S10S", +1.0),  # CR_DECAY_5S10S is flattener (pos=-1) decay
+            "BOX_2S5S_5S10S": ("CR_DECAY_BOX_2S5S_5S10S", -1.0),
+            "BOX_1S3S_5S10S": ("CR_DECAY_BOX_1S3S_5S10S", -1.0),
+            "BOX_3S5S_5S7S": ("CR_DECAY_BOX_3S5S_5S7S", -1.0),
+        }
+        if sid in _decay_map:
+            csid, sgn = _decay_map[sid]
+            if csid in self.w:
+                dur = self.duration_series(sid)
+                return (sgn * self.w[csid].shift(1) * dur * (h / 252.0)).fillna(0.0)
         # Treasury yield vs overnight funding (SOFR fallback DFF)
         fund = self.w["SOFR"].combine_first(self.w["DFF"]).shift(1) if "SOFR" in self.w and "DFF" in self.w else 0.0
         return ((lvl - fund) * 100.0 * (h / 252.0)).fillna(0.0)
@@ -362,11 +540,12 @@ def deflated_sharpe(pnl, h, n_trials=1):
     return round(float(nd.cdf(z)), 4)
 
 
-def _period_net_pnl(pos, dy, dur, carry_val, tc_val, is_tr):
-    """Compute gross and net return bp for one vector of positions, including convexity and dynamic TC."""
+def _period_net_pnl(pos, dy, dur, carry_val, tc_val, is_tr, is_multi_leg=False):
+    """Compute gross and net return bp for one vector of positions, including convexity and dynamic TC.
+    Single-bond par convexity applies to outright yield/spread bonds only, not multi-leg slopes or boxes."""
     c_bp = 0.0 if is_tr else (-pos * carry_val)
-    # Second-order par-bond convexity: long bond (pos=-1) gains +0.5*C*(dy)^2; short bond pays it
-    conv_bp = 0.0 if is_tr else (-pos * 0.5 * dur * (dur + 1.0) * (dy ** 2) / 10000.0)
+    # Second-order par-bond convexity: long bond (pos=-1) gains +0.5*C*(dy)^2; zeroed for multi-leg slopes/boxes
+    conv_bp = 0.0 if (is_tr or is_multi_leg) else (-pos * 0.5 * dur * (dur + 1.0) * (dy ** 2) / 10000.0)
     gross_ret_bp = pos * dy * dur + conv_bp + c_bp
     turnover = pos.diff().abs().fillna(pos.abs())
     cost_bp = turnover * tc_val
@@ -377,6 +556,7 @@ def _net_trade_series(sig, y, h, target_sid=None, carry=None, dur_s=None, tc_s=N
     """Align non-overlapping signal/label pairs and compute gross bp P&L plus tradable net-of-cost return bp."""
     meta = TARGET_META.get(target_sid or "", {"kind": "rate_pct", "duration": 1.0, "tc_bp": 0.0})
     is_tr = meta["kind"] == "tr_index"
+    is_ml = bool(meta.get("multi_leg", False))
     df_dict = {"sig": sig, "y": y}
     df_dict["c"] = carry if carry is not None else pd.Series(0.0, index=sig.index)
     df_dict["dur"] = dur_s if dur_s is not None else pd.Series(float(meta["duration"]), index=sig.index)
@@ -388,7 +568,7 @@ def _net_trade_series(sig, y, h, target_sid=None, carry=None, dur_s=None, tc_s=N
         return d_sub, empty, empty, empty, empty
     pos = np.sign(d_sub["sig"])
     raw_pnl = pos * d_sub["y"]
-    net_ret_bp, turnover, cost_bp = _period_net_pnl(pos, d_sub["y"], d_sub["dur"], d_sub["c"], d_sub["tc"], is_tr)
+    net_ret_bp, turnover, cost_bp = _period_net_pnl(pos, d_sub["y"], d_sub["dur"], d_sub["c"], d_sub["tc"], is_tr, is_ml)
     return d_sub, raw_pnl, net_ret_bp, turnover, cost_bp
 
 
@@ -397,6 +577,7 @@ def _tranched_stats(sig, y, h, target_sid=None, carry=None, dur_s=None, tc_s=Non
     Eliminates arbitrary start-date sensitivity from `iloc[::h]` subsampling."""
     meta = TARGET_META.get(target_sid or "", {"kind": "rate_pct", "duration": 1.0, "tc_bp": 0.0})
     is_tr = meta["kind"] == "tr_index"
+    is_ml = bool(meta.get("multi_leg", False))
     df_dict = {"sig": sig, "y": y}
     df_dict["c"] = carry if carry is not None else pd.Series(0.0, index=sig.index)
     df_dict["dur"] = dur_s if dur_s is not None else pd.Series(float(meta["duration"]), index=sig.index)
@@ -413,7 +594,7 @@ def _tranched_stats(sig, y, h, target_sid=None, carry=None, dur_s=None, tc_s=Non
         if len(sub) < 5:
             continue
         pos = np.sign(sub["sig"])
-        net, _, _ = _period_net_pnl(pos, sub["y"], sub["dur"], sub["c"], sub["tc"], is_tr)
+        net, _, _ = _period_net_pnl(pos, sub["y"], sub["dur"], sub["c"], sub["tc"], is_tr, is_ml)
         cohort_rets.append(net)
         if net.std() > 0:
             cohort_sharpes.append(float(net.mean() / net.std() * ann))
@@ -515,10 +696,11 @@ def cscv_pbo(frame, spec, start, end, n_blocks=6):
         return None
     meta = TARGET_META.get(spec["target"], {"kind": "rate_pct"})
     is_tr = meta["kind"] == "tr_index"
+    is_ml = bool(meta.get("multi_leg", False))
     cols = {}
     for w in WINDOWS:
         pos = np.sign(common[w])
-        net, _, _ = _period_net_pnl(pos, common["__y"], common["__d"], common["__c"], common["__tc"], is_tr)
+        net, _, _ = _period_net_pnl(pos, common["__y"], common["__d"], common["__c"], common["__tc"], is_tr, is_ml)
         cols[w] = net
     m = pd.DataFrame(cols).dropna()
     if len(m) < n_blocks * 4 or m.shape[1] < 2:
@@ -569,19 +751,186 @@ def marginal_sharpe(frame, spec, others):
     return round(sh(combined) - sh(j["book"]), 3)
 
 
-def backtest(frame, spec, sample, n_trials=1):
+def daily_mtm_returns(frame, spec, sample="all", tc_mult=1.0, default_drag_mult=1.0, extra_delay_bdays=0):
+    """Exact daily mark-to-market net return series (bp/day) of the daily-tranched portfolio.
+
+    Holds 1/h of capital in each of the last h causal daily signals: p_t = mean(sign(s_{t-h+1..t})),
+    earning exact 1-day price + convexity + carry minus exact daily rebalancing turnover * dynamic TC.
+    Non-overlapping 1-day returns avoid overlapping-horizon autocorrelation distortion.
+    """
+    h = int(spec["horizon"])
+    sig = frame.signal(spec)
+    if int(extra_delay_bdays or 0) > 0:
+        sig = sig.shift(int(extra_delay_bdays))
+    pos_daily = np.sign(sig).rolling(h, min_periods=h).mean()
+    y1 = frame.target(spec["target"], 1)
+    c1 = frame.carry_series(spec["target"], 1, default_drag_mult=default_drag_mult)
+    dur = frame.duration_series(spec["target"])
+    tc = frame.tc_series(spec["target"], tc_mult=tc_mult)
+    meta = TARGET_META.get(spec["target"], {"kind": "rate_pct"})
+    is_tr = meta["kind"] == "tr_index"
+    is_ml = bool(meta.get("multi_leg", False))
+    d = pd.DataFrame({"p": pos_daily, "y": y1, "c": c1, "dur": dur, "tc": tc}).dropna(subset=["p", "y"])
+    if d.empty:
+        return pd.Series(dtype=float), pd.Series(dtype=float)
+    net1, turn1, _ = _period_net_pnl(d["p"], d["y"], d["dur"], d["c"], d["tc"], is_tr, is_ml)
+    if sample == "all":
+        return net1, turn1
+    start, cut, _ = frame.split_info(spec)
+    if sample == "is":
+        # y1(t) = x(t+1) - x(t) uses the next business day's close, so strict embargo requires t + 1 BDay < cut,
+        # i.e. t <= cut - 2 BDays, guaranteeing zero leakage from `cut` onward.
+        emb = cut - pd.tseries.offsets.BDay(2)
+        return net1[start:emb], turn1[start:emb]
+    return net1[cut:], turn1[cut:]
+
+
+def _mtm_summary(net1, turn1=None):
+    """Annualized Sharpe, Newey-West HAC t (lag=5), max drawdown (bp), and annual turnover for daily MTM bp series."""
+    r = pd.Series(net1).dropna()
+    if len(r) < 20 or float(r.std()) <= 1e-12:
+        return {"mtm_net_sharpe_ann": None, "mtm_hac_t": None, "mtm_mdd_bp": None,
+                "mtm_ann_ret_pct": None, "mtm_turnover_ann": None}
+    sh = float(r.mean() / r.std() * math.sqrt(252.0))
+    eq = r.cumsum()
+    mdd = float((eq - eq.cummax()).min())
+    t_ann = round(float(pd.Series(turn1).reindex(r.index).dropna().mean() * 252.0 / 2.0), 2) if turn1 is not None and len(turn1) else None
+    return {
+        "mtm_net_sharpe_ann": round(sh, 2),
+        "mtm_hac_t": newey_west_t(r, max_lag=5),
+        "mtm_mdd_bp": round(mdd, 1),
+        "mtm_ann_ret_pct": round(float(r.mean() * 252.0 / 100.0), 2),
+        "mtm_turnover_ann": t_ann,
+    }
+
+
+def detect_regimes(frame):
+    """Strictly point-in-time daily macro regime table across rate-cycle, curve-slope, and vol-stress dimensions.
+
+    Every input is shifted by its true publication lag (`pub_lag`), so regime state on date t uses only
+    information available prior to market open on date t.
+    """
+    idx = frame.w.index
+    out = pd.DataFrame(index=idx)
+    # 1. Rate cycle: lagged 60-day change in 2Y UST (fallback Fed Funds)
+    r2 = frame.w["DGS2"].shift(pub_lag("DGS2")) if "DGS2" in frame.w else pd.Series(np.nan, index=idx)
+    dff = frame.w["DFF"].shift(pub_lag("DFF")) if "DFF" in frame.w else pd.Series(np.nan, index=idx)
+    r_base = r2.combine_first(dff)
+    r_chg60_bp = (r_base - r_base.shift(60)) * 100.0
+    out["rate_chg60_bp"] = r_chg60_bp
+    out["rate_cycle"] = np.where(
+        r_chg60_bp >= 25.0, "hiking",
+        np.where(r_chg60_bp <= -25.0, "cutting", np.where(r_chg60_bp.notna(), "on_hold", "unknown")),
+    )
+    # 2. Curve slope: lagged T10Y2Y (fallback DGS10 - DGS2)
+    sl = frame.w["T10Y2Y"].shift(pub_lag("T10Y2Y")) if "T10Y2Y" in frame.w else pd.Series(np.nan, index=idx)
+    if sl.isna().all() and {"DGS10", "DGS2"} <= set(frame.w.columns):
+        sl = (frame.w["DGS10"] - frame.w["DGS2"]).shift(1)
+    out["curve_2s10s_pct"] = sl
+    out["curve_regime"] = np.where(
+        sl < 0.0, "inverted",
+        np.where(sl < 0.50, "flat", np.where(sl.notna(), "steep", "unknown")),
+    )
+    # 3. Volatility / financial stress: lagged VIX (1d) and OFR_FSI (2d)
+    vix = frame.w["VIXCLS"].shift(pub_lag("VIXCLS")) if "VIXCLS" in frame.w else pd.Series(np.nan, index=idx)
+    fsi = frame.w["OFR_FSI"].shift(pub_lag("OFR_FSI")) if "OFR_FSI" in frame.w else pd.Series(np.nan, index=idx)
+    out["vix_lag"] = vix
+    out["ofr_fsi_lag"] = fsi
+    is_crisis = (vix > 30.0) | (fsi > 2.0)
+    is_elev = (~is_crisis) & ((vix > 20.0) | (fsi > 0.5))
+    has_vol = vix.notna() | fsi.notna()
+    out["vol_regime"] = np.where(is_crisis, "crisis", np.where(is_elev, "elevated", np.where(has_vol, "calm", "unknown")))
+    out["regime_label"] = out["rate_cycle"] + " | " + out["curve_regime"] + " | " + out["vol_regime"]
+    return out
+
+
+def regime_summary(frame, lookback_transitions=12):
+    """Latest PIT macro regime state, persistence duration, and recent regime transitions."""
+    reg = detect_regimes(frame)
+    valid = reg[reg["rate_cycle"] != "unknown"]
+    if valid.empty:
+        return {"as_of": None, "current": {}, "recent_transitions": []}
+    last = valid.iloc[-1]
+    as_of = str(valid.index[-1].date())
+    cur_label = str(last["regime_label"])
+    # Count consecutive business days in current composite regime
+    days_in = 0
+    for lbl in reversed(valid["regime_label"].tolist()):
+        if lbl == cur_label:
+            days_in += 1
+        else:
+            break
+    # Track dimension-level regime changes over recent history
+    transitions = []
+    for dim in ("rate_cycle", "curve_regime", "vol_regime"):
+        s = valid[dim]
+        chg = s[s != s.shift(1)].dropna()
+        for dt, new_val in list(chg.items())[1:]:
+            prev_val = s.loc[:dt].iloc[-2]
+            if prev_val != "unknown" and new_val != "unknown":
+                transitions.append({"date": str(dt.date()), "dimension": dim, "from": str(prev_val), "to": str(new_val)})
+    transitions.sort(key=lambda x: x["date"], reverse=True)
+    return {
+        "as_of": as_of,
+        "current": {
+            "rate_cycle": str(last["rate_cycle"]),
+            "curve_regime": str(last["curve_regime"]),
+            "vol_regime": str(last["vol_regime"]),
+            "composite": cur_label,
+            "days_in_regime": days_in,
+            "rate_chg60_bp": round(float(last["rate_chg60_bp"]), 1) if pd.notna(last["rate_chg60_bp"]) else None,
+            "curve_2s10s_bp": round(float(last["curve_2s10s_pct"]) * 100.0, 1) if pd.notna(last["curve_2s10s_pct"]) else None,
+            "vix_lag": round(float(last["vix_lag"]), 2) if pd.notna(last["vix_lag"]) else None,
+            "ofr_fsi_lag": round(float(last["ofr_fsi_lag"]), 2) if pd.notna(last["ofr_fsi_lag"]) else None,
+        },
+        "recent_transitions": transitions[:lookback_transitions],
+    }
+
+
+def regime_attribution(daily_ret_bp, regimes_df):
+    """Break down exact daily MTM net returns across PIT rate_cycle, curve_regime, and vol_regime buckets."""
+    r = pd.Series(daily_ret_bp).dropna()
+    if r.empty:
+        return {}
+    reg = regimes_df.reindex(r.index)
+    out = {}
+    for dim in ("rate_cycle", "curve_regime", "vol_regime"):
+        dim_out = {}
+        for val, grp_idx in reg.groupby(dim).groups.items():
+            if val == "unknown":
+                continue
+            sub = r.loc[grp_idx].dropna()
+            if len(sub) < 15:
+                continue
+            sh = float(sub.mean() / sub.std() * math.sqrt(252.0)) if float(sub.std()) > 1e-12 else 0.0
+            dim_out[str(val)] = {
+                "days": int(len(sub)),
+                "ann_sharpe": round(sh, 2),
+                "hac_t": newey_west_t(sub, max_lag=5),
+                "ann_ret_pct": round(float(sub.mean() * 252.0 / 100.0), 2),
+                "hit_rate": round(float((sub > 0).mean()), 3),
+            }
+        if dim_out:
+            out[dim] = dim_out
+    return out
+
+
+def backtest(frame, spec, sample, n_trials=1, tc_mult=1.0, default_drag_mult=1.0):
     """sample='is' or 'oos'. The signal is direction-signed, so a positive IC supports the hypothesis."""
     h = spec["horizon"]
     sig, y = frame.signal(spec), frame.target(spec["target"], h)
-    carry = frame.carry_series(spec["target"], h)
+    carry = frame.carry_series(spec["target"], h, default_drag_mult=default_drag_mult)
     dur_s = frame.duration_series(spec["target"])
-    tc_s = frame.tc_series(spec["target"])
+    tc_s = frame.tc_series(spec["target"], tc_mult=tc_mult)
     start, cut, split_mode = frame.split_info(spec)
+    mtm_r, mtm_turn = daily_mtm_returns(frame, spec, sample=sample, tc_mult=tc_mult, default_drag_mult=default_drag_mult)
+    mtm = _mtm_summary(mtm_r, mtm_turn)
     if sample == "is":
         emb = cut - pd.tseries.offsets.BDay(h)  # embargo: IS labels must not peek past the cut
         return {
             **_stats(sig[start:emb], y[start:emb], h, target_sid=spec["target"],
                      carry=carry[start:emb], dur_s=dur_s[start:emb], tc_s=tc_s[start:emb], n_trials=n_trials),
+            **mtm,
             "split_mode": split_mode,
             "pub_lag_bdays": pub_lag(spec["feature"]),
             "walk_forward": walk_forward(frame, spec, start, emb),
@@ -591,6 +940,7 @@ def backtest(frame, spec, sample, n_trials=1):
     return {
         **_stats(sig[cut:], y[cut:], h, target_sid=spec["target"],
                  carry=carry[cut:], dur_s=dur_s[cut:], tc_s=tc_s[cut:], n_trials=n_trials),
+        **mtm,
         "split_mode": split_mode,
         "pub_lag_bdays": pub_lag(spec["feature"]),
         "regimes": regime_breakdown(frame, spec, cut, frame.w.index[-1]),
@@ -631,8 +981,19 @@ def walk_forward(frame, spec, start, end):
 
 
 def hurdle(n_trials):
-    """Bonferroni-deflated two-sided t hurdle given every IS look logged in the registry."""
+    """Fixed-horizon Bonferroni two-sided t hurdle given `n_trials` distinct specs."""
     return round(NormalDist().inv_cdf(1 - ALPHA / (2 * max(1, n_trials))), 2)
+
+
+def alpha_spending_hurdle(trial_index):
+    """Online alpha-spending two-sided t hurdle at sequential test k >= 1.
+
+    Allocates alpha_k = (6 * ALPHA) / (pi^2 * k^2) so sum_{k=1}^infty alpha_k = ALPHA = 0.05,
+    rigorously holding sequential FWER <= 5% under arbitrary dependence without knowing final N in advance.
+    """
+    k = max(1, int(trial_index))
+    alpha_k = (6.0 * ALPHA) / ((math.pi ** 2) * (k ** 2))
+    return round(NormalDist().inv_cdf(1.0 - alpha_k / 2.0), 2)
 
 
 def redundancy(frame, spec, others):
@@ -657,21 +1018,34 @@ def same_signal(frame, spec, others, threshold=0.95):
     return None
 
 
-HOLDOUT_GATES = ("oos_sample_size", "oos_same_sign", "oos_t_above_1.5", "oos_net_sharpe_positive")
+HOLDOUT_GATES = ("oos_sample_size", "oos_same_sign", "oos_hac_t_above_1.5", "oos_net_sharpe_positive")
 
 
 def researcher_view(gates, promoted):
     """What the researcher may learn from a submission: in-sample gates and one promoted / not-promoted bit.
-    The holdout gates (sign, t, sample size, net Sharpe) and veto-vs-gate-failure stay with the evaluator and reviewer."""
+    The holdout gates (sign, HAC t, sample size, net Sharpe) and veto-vs-gate-failure stay with the evaluator and reviewer."""
     return {"in_sample_gates": {k: v for k, v in (gates or {}).items() if k not in HOLDOUT_GATES},
             "result": "promoted_to_human_review" if promoted else "not_promoted"}
 
 
-def evaluate(frame, spec, n_trials, approved_specs):
-    """Hard statistical & net-of-cost gates. LLM evaluator can veto a pass, never promote a fail."""
-    is_, oos = backtest(frame, spec, "is", n_trials=n_trials), backtest(frame, spec, "oos", n_trials=n_trials)
+def evaluate(frame, spec, n_trials, approved_specs, tc_mult=1.0, default_drag_mult=1.0):
+    """Hard statistical & net-of-cost gates. LLM evaluator can veto a pass, never promote a fail.
+
+    Gate 4 (`oos_hac_t_above_1.5`) uses phase-invariant daily-tranched Newey-West HAC t instead of
+    single-phase non-overlapping Spearman IC t, preventing calendar rebalancing phase luck from
+    inverting liquid cost-resilient signals against noisy illiquid indices.
+    """
+    kw = {}
+    if tc_mult != 1.0:
+        kw["tc_mult"] = tc_mult
+    if default_drag_mult != 1.0:
+        kw["default_drag_mult"] = default_drag_mult
+    is_ = backtest(frame, spec, "is", n_trials=n_trials, **kw)
+    oos = backtest(frame, spec, "oos", n_trials=n_trials, **kw)
     hur = hurdle(n_trials)
-    tr_ok = (oos.get("tranched_net_sharpe_ann") is None) or (oos["tranched_net_sharpe_ann"] > 0)
+    spend_hur = alpha_spending_hurdle(n_trials)
+    tr_ok = oos.get("tranched_net_sharpe_ann") is not None and oos["tranched_net_sharpe_ann"] > 0
+    mtm_ok = (oos.get("mtm_net_sharpe_ann") is None) or (oos["mtm_net_sharpe_ann"] > 0)
     gates = {
         "is_significant_after_deflation": is_["t"] is not None and is_["t"] >= hur,
         # walk-forward: re-optimised out-of-fold IS performance must hold up; fails closed when history is too short
@@ -679,30 +1053,34 @@ def evaluate(frame, spec, n_trials, approved_specs):
             and (is_["walk_forward"]["pooled_t"] or 0) > 0 and (is_["walk_forward"]["pct_folds_positive"] or 0) >= 0.6,
         "oos_sample_size": oos["n"] >= 20,
         "oos_same_sign": oos["ic"] is not None and oos["ic"] > 0,
-        "oos_t_above_1.5": oos["t"] is not None and oos["t"] >= 1.5,
-        # Require positive OOS net Sharpe on BOTH non-overlapping and phase-invariant tranched portfolios
-        "oos_net_sharpe_positive": (oos.get("net_sharpe_ann") is not None and oos["net_sharpe_ann"] > 0 and tr_ok),
+        "oos_hac_t_above_1.5": oos.get("hac_t") is not None and oos["hac_t"] >= 1.5,
+        # Require positive OOS net Sharpe on phase-invariant daily-tranched AND exact daily MTM portfolios
+        "oos_net_sharpe_positive": bool(tr_ok and mtm_ok),
         "not_redundant": redundancy(frame, spec, approved_specs) < 0.7,
     }
     return {
-        "is": is_, "oos": oos, "hurdle_t": hur, "n_trials": n_trials,
+        "is": is_, "oos": oos, "hurdle_t": hur, "alpha_spending_hurdle_t": spend_hur, "n_trials": n_trials,
         "dsr_is": is_.get("dsr"), "dsr_oos": oos.get("dsr"), "pbo": is_.get("pbo"),
         "marginal_sharpe_delta": marginal_sharpe(frame, spec, approved_specs),
         "gates": gates, "pass": all(gates.values()),
     }
 
 
-def thompson(trials, k=3, seed=None):
+def thompson(trials, k=3, seed=None, targets=None):
     """Thompson sampling over hypothesis families: Beta(1+IS-hits, 1+misses). Steers compute to productive veins."""
     rng = random.Random(seed)
+    target_set = set(targets) if targets is not None else set(TRADABLE_TARGETS)
     stats = {}
     for t in trials:
-        a, b = stats.get(t["family"], (1, 1))
+        fam = t["family"]
+        if "->" in fam and fam.split("->", 1)[1] not in target_set:
+            continue
+        a, b = stats.get(fam, (1, 1))
         ok = (json.loads(t["is_stats"] or "{}").get("t") or 0) >= 2.0
-        stats[t["family"]] = (a + ok, b + (not ok))
+        stats[fam] = (a + ok, b + (not ok))
     feats = sorted({FAMILY[f] for f in FEATURES})
     for f in feats:
-        for tg in TARGETS:
+        for tg in sorted(target_set):
             stats.setdefault(f"{f}->{tg}", (1, 1))
     draws = sorted(((rng.betavariate(a, b), fam, a, b) for fam, (a, b) in stats.items()), reverse=True)
     return [{"family": fam, "posterior_mean": round(a / (a + b), 3), "tries": a + b - 2} for _, fam, a, b in draws[:k]]

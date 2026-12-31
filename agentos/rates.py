@@ -360,14 +360,37 @@ def ingest_rates(store, offline=False):
 
 
 def funding_and_curve(store):
-    """Live snapshot of repo funding stress (SOFR dispersion), SOFR OIS swap curve, swap spreads, and Primary Dealer inventory."""
+    """Live snapshot of repo funding stress (SOFR dispersion), SOFR OIS swap curve, swap spreads, and Primary Dealer inventory.
+
+    Returns calendar-aligned 1W (`chg_1w`) and 1M (`chg_1m`) deltas alongside legacy `chg_20d` so both
+    daily series (SOFR, swap spreads) and weekly series (NY Fed Primary Dealer inventory) display
+    accurate weekly and monthly changes.
+    """
     def latest(sid):
-        r = store.q("SELECT date, value FROM series WHERE sid=? ORDER BY date DESC LIMIT 21", (sid,))
+        r = store.q("SELECT date, value FROM series WHERE sid=? ORDER BY date DESC LIMIT 40", (sid,))
         if not r:
             return None
         cur = r[0]
-        chg_20d = round(cur["value"] - r[-1]["value"], 3) if len(r) >= 20 else None
-        return {"as_of": cur["date"], "value": round(cur["value"], 3), "chg_20d": chg_20d}
+        cur_dt = pd.Timestamp(cur["date"])
+        cur_val = float(cur["value"])
+
+        def _delta_days(days):
+            cutoff = str((cur_dt - pd.Timedelta(days=days)).date())
+            prev = next((x for x in r[1:] if x["date"] <= cutoff), None)
+            if prev is None:
+                return None
+            return round(cur_val - float(prev["value"]), 3)
+
+        chg_20d = round(cur_val - float(r[min(20, len(r) - 1)]["value"]), 3) if len(r) >= 20 else None
+        hist = [{"date": x["date"], "value": round(float(x["value"]), 3)} for x in reversed(r[:24])]
+        return {
+            "as_of": cur["date"],
+            "value": round(cur_val, 3),
+            "chg_1w": _delta_days(6),
+            "chg_1m": _delta_days(27),
+            "chg_20d": chg_20d,
+            "history": hist,
+        }
 
     return {
         "funding": {k: latest(k) for k in ("SOFR", "SOFR_DISPERSION", "SOFR_VOL", "SOFR_AVG30", "BGCR", "TGCR", "EFFR", "OBFR")

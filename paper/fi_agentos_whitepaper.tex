@@ -1,0 +1,613 @@
+\documentclass[11pt,letterpaper]{article}
+
+\usepackage[margin=0.92in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{mathpazo}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{natbib}
+\usepackage{caption}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{enumitem}
+\usepackage{tcolorbox}
+\usepackage{float}
+
+\definecolor{Navy}{HTML}{0F2A2F}
+\definecolor{Teal}{HTML}{0E5E66}
+\definecolor{Crimson}{HTML}{A23B33}
+\definecolor{Amber}{HTML}{B07D2B}
+\definecolor{Slate}{HTML}{4A5866}
+\definecolor{SoftBg}{HTML}{F4F6F7}
+\definecolor{RuleGray}{HTML}{D5DBDF}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=Teal,
+  citecolor=Teal,
+  urlcolor=Teal,
+  pdftitle={Architecting Trustworthy Agentic AI for Fixed-Income Research: Statistical Controls, Economic Realism, and Institutional Model-Risk Governance},
+  pdfauthor={Farooq Hassan}
+}
+
+\titleformat{\section}{\large\bfseries\color{Navy}}{\thesection.}{0.6em}{}[\vspace{-0.4em}\color{RuleGray}\rule{\textwidth}{0.6pt}]
+\titleformat{\subsection}{\normalsize\bfseries\color{Teal}}{\thesubsection}{0.5em}{}
+\titleformat{\subsubsection}{\small\bfseries\color{Slate}}{\thesubsubsection}{0.5em}{}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\footnotesize\color{Slate}Fixed-Income Agentic Research OS (\texttt{fi-agentos})}
+\fancyhead[R]{\footnotesize\color{Slate}Institutional Working Paper \textbar\ December 2026}
+\fancyfoot[C]{\footnotesize\color{Slate}\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{RuleGray}\leaders\hrule height \headrulewidth\hfill}}
+
+\captionsetup{font=small,labelfont={bf,color=Navy},margin=0.2cm}
+\setlist[itemize]{noitemsep,topsep=3pt,leftmargin=1.4em}
+\setlist[enumerate]{noitemsep,topsep=3pt,leftmargin=1.6em}
+
+\newtcolorbox{calloutbox}[1]{
+  colback=SoftBg,
+  colframe=Teal,
+  boxrule=0.7pt,
+  arc=2pt,
+  left=8pt,right=8pt,top=6pt,bottom=6pt,
+  fonttitle=\small\bfseries\color{white},
+  coltitle=white,
+  colbacktitle=Navy,
+  title={#1}
+}
+
+\begin{document}
+
+\thispagestyle{empty}
+\begin{flushleft}
+  {\footnotesize\bfseries\color{Teal}\MakeUppercase{Institutional Working Paper \quad\textbar\quad Quantitative Fixed Income \& AI Governance}}\\[0.5em]
+  {\LARGE\bfseries\color{Navy} Architecting Trustworthy Agentic AI for Fixed-Income Research:\\[0.15em]
+  Statistical Controls, Economic Realism, and\\[0.15em]
+  Institutional Model-Risk Governance}\\[1.1em]
+  {\normalsize\bfseries Farooq Hassan}\\[0.2em]
+  {\small\color{Slate} Independent Quantitative Systems Research \quad\textbar\quad \texttt{fi-agentos} Reference Implementation}\\
+  {\small\color{Slate} December 31, 2026 \quad\textbar\quad Working Paper \quad\textbar\quad JEL Classification: G12, G17, C53, C58, C63 \quad\textbar\quad arXiv: q-fin.CP, q-fin.GN, cs.MA}
+\end{flushleft}
+
+\vspace{0.6em}
+\noindent\color{Navy}\rule{\textwidth}{1.2pt}\color{black}
+\vspace{0.4em}
+
+\begin{abstract}
+\noindent We present \texttt{fi-agentos}, a five-agent fixed-income research system that restricts LLMs to a whitelist-validated JSON hypothesis language, separates in-sample search from holdout evaluation via a two-pass barrier (bounding feedback leakage to at most one bit per submission), and logs all actions in a tamper-evident SHA-256 hash chain with RBAC PM sign-off. Its controls are informed by Federal Reserve SR 11-7 and April 2026 successor SR 26-2 (which places generative/agentic AI outside formal MRM scope) and do not constitute regulatory compliance.
+
+In a retrospective evaluation over 300 fixed-income series (621,768 observations, 1954--2026), Claude and Gemini explored 105 specifications against 500 random valid DSL controls. Of the LLM specs, 21 (20.0\%) passed a naive signed IS $t \ge 2.0$ screen versus 1.8\% of random specs ($8.1\times$ among valid-history specs; $3.8\times$ two-sided), and 4 survived Final-$N$ Bonferroni correction. Zero passed all seven current binding gates requiring net-of-cost, daily-tranched Newey--West HAC holdout performance ($t_{\text{HAC}} \ge 1.50$); the strongest legacy candidate relied on an untradable yield index and failed on liquid ETFs and CDX. Because the holdout was reused during development and overlaps LLM pretraining, these retrospective tests can reject strategies but cannot certify them. An exploratory seven-sleeve portfolio, frozen for prospective tracking, reaches a $+0.55$ out-of-sample Sharpe after borrow costs but falls below our deployable bar (HAC $t=1.39$, $\text{DSR}_{168}=0.098$).
+\end{abstract}
+
+\noindent\textbf{Keywords:} Agentic AI, Fixed-Income Research, FINRA TRACE Daily Pricing, Model Risk Management (SR 26-2 / SR 11-7), Curve Decay \& Credit Basis, SEC N-PORT, Equal Risk Contribution.
+
+\vspace{0.3em}
+\noindent\color{RuleGray}\rule{\textwidth}{0.6pt}\color{black}
+\vspace{0.5em}
+
+% ==============================================================================
+% SECTION 1: INTRODUCTION
+% ==============================================================================
+\section{Introduction}
+
+Large language model (LLM) agents capable of iterative tool use, hypothesis generation, and synthesis have rapidly attracted interest across quantitative finance \citep{wang2023alphagpt, yang2024finrobot, xiao2024tradingagents, li2025rdagent}. On an institutional fixed-income and credit desk---where daily decisions span U.S.\ Treasury curve positioning, SOFR funding and swap spreads, primary dealer balance-sheet capacity, investment-grade (IG) and high-yield (HY) option-adjusted spreads (OAS), cross-sectional issuer relative value, and covenant or liability-management exercise (LME) risk---the breadth of structured and unstructured data exceeds what any human team can continuously reconcile.
+
+Yet deploying general-purpose coding or trading agents onto a credit desk without hard architectural controls is actively hazardous. Four systemic failure modes undermine naive agentic quantitative research:
+
+\begin{enumerate}
+  \item \textbf{Automated p-hacking at machine speed.} Because an LLM can propose and evaluate dozens of feature--transform--horizon combinations in minutes, conventional in-sample significance thresholds ($t \ge 2.0$) guarantee pervasive false discoveries \citep{harvey2016cross, bailey2014deflated}. As our control experiment confirms, frontier LLMs generate signed in-sample $t \ge 2.0$ hits at $8.1\times$ the valid-history random-search null rate (21.4\% vs.\ 2.6\%; $3.8\times$ two-sided, or $11.1\times$ unconditional, partly reflecting pretraining memorization), making strict multiple-testing controls \emph{more} necessary, not less.
+  \item \textbf{Holdout contamination via natural-language feedback.} Even when an architecture nominally hides out-of-sample data from a researcher agent, permitting an evaluator agent to inspect holdout metrics and write free-text critique back to the researcher leaks OOS sign, magnitude, and failure causes across iterations---motivating structural two-pass session isolation rather than prompt-based confidentiality rules.
+  \item \textbf{Fixed-income economic unreality.} Equity-centric LLM benchmarks routinely score directional calls in gross basis points or zero-cost returns. In cash credit and rates, omitting time-varying par-bond duration, second-order convexity, financing vs.\ yield carry, expected default/migration drag, and volatility-dependent bid--ask spreads \citep{bessembinder2018capital} routinely turns economically unprofitable turnover into apparent alpha.
+  \item \textbf{Point-in-time (PIT) lags and pretraining memorization.} Macro releases (such as the Federal Reserve SLOOS, NY Fed Primary Dealer inventories, or the U.S.\ Treasury OFR Financial Stress Index), corporate XBRL filings, and NRSRO rating actions arrive with non-trivial publication lags. Equally fundamentally, pretrained LLMs have absorbed pre-cutoff historical regimes during training \citep{lopezlira2025memorization}, rendering historical backtests necessary but insufficient for genuine out-of-time validation.
+\end{enumerate}
+
+\paragraph{Regulatory Positioning (SR 26-2 and SR 11-7).} On April 17, 2026, the Federal Reserve, OCC, and FDIC jointly issued \textbf{SR 26-2} (\emph{Revised Guidance on Model Risk Management}), superseding \textbf{SR 11-7} after fifteen years \citep{fed2011sr117, fed2026sr262}. Notably, SR 26-2 explicitly places generative AI and agentic AI models \emph{outside the formal scope} of bank MRM guidance due to their rapidly evolving nature, while emphasizing that institutions must still govern such tools through broader enterprise risk management frameworks and internal controls. Accordingly, \texttt{fi-agentos} is designed with \emph{architectural controls informed by SR 11-7 and SR 26-2 model-risk principles}---role separation, effective challenge, tamper-evident auditability, human sign-off, and ongoing outcome tracking---while stating explicitly that software controls alone do not constitute regulatory compliance or independent supervisory validation.
+
+\paragraph{Contributions \& Public-Data Boundary.} We present an end-to-end fixed-income research system demonstrating that a governed agentic architecture can systematically refuse false discoveries while generating structured, risk-budgeted trade recommendations ready to scale onto institutional desk feeds:
+\begin{itemize}
+  \item \textbf{Five-Agent Research Pod with Zero Code-Exec, Zero Order Authority \& Desk UI:} Declarative JSON DSL, audited micro-kernel, tamper-evident SHA-256 hash-chained append-only audit trail, server-bound RBAC human PM sign-off, append-only forward signal ledger, and an interactive desk Web UI (1W/1M funding \& dealer-inventory deltas, monthly rating-tier spread moves, mispriced-spread scanner, and Trade Memo review).
+  \item \textbf{Structural Two-Pass Evaluator Barrier:} Separates OOS evaluation (Pass 1) from researcher feedback (Pass 2, blind to OOS metrics), structurally blocking direct OOS metric disclosure through free-text critique and bounding feedback leakage to at most one binary promotion bit per submission.
+  \item \textbf{Fixed-Income Economic Engine with Exact Estimator Reconciliation:} Official per-series PIT publication lags (including 2-business-day OFR FSI lag), numerically validated dynamic par-bond duration/convexity, DV01-neutral curve/box carry+roll, zeroed multi-leg parallel convexity, leg-scaled VIX-stressed transaction costs, daily tranching, Newey--West HAC inference, Final-$N$ Bonferroni, online alpha-spending FWER, DSR, and CSCV PBO.
+  \item \textbf{Cross-Sectional \& Performing Single-Name Credit Desk:} 36 daily SEC Rule 6c-11 bond ETFs, exact SEC XBRL interim LTM fundamentals ($\text{FY}_{\text{prior}} + \text{YTD}_{\text{cur}} - \text{YTD}_{\text{prior}}$, strictly filtered on \texttt{filed <= as\_of}), BSM-Merton (1974) structural credit, fail-closed \texttt{UNKNOWN} foreign-IFRS screening, 1,284 performing pari-passu corporate curves with front-leg roll-down cancellation, and a 6-year 546,722-row SEC N-PORT cash-bond TMT refinancing study.
+  \item \textbf{Two-Stage Empirical Study \& Free-Data vs.\ Institutional-Feed Analysis:} Benchmarks 105 autonomous LLM specs against 500 random valid DSL controls on strictly public data (showing why \texttt{0/105} pass all seven current binding gates), alongside an exploratory borrow-adjusted 7-sleeve ERC book ($+0.55$ OOS SR, frozen for prospective tracking) and preliminary FINRA TRACE credit-curve and TMT refinancing diagnostics---demonstrating both the soundness of the governed recommendation workflow and the explicit performance ceiling imposed by public feeds relative to licensed institutional credit data.
+\end{itemize}
+
+% ==============================================================================
+% SECTION 2: RELATED WORK
+% ==============================================================================
+\section{Related Work and Comparative Positioning}
+
+Table~\ref{tab:related} compares \texttt{fi-agentos} against representative LLM-finance frameworks across architectural, statistical, fixed-income, and governance capabilities, assessed from each system's published design specifications and reference repositories.
+
+\begin{table}[H]
+\centering
+\caption{Qualitative capability comparison of \texttt{fi-agentos} against published LLM-finance frameworks (evaluated from published specifications; not a head-to-head benchmark on identical datasets).}
+\label{tab:related}
+\scriptsize
+\renewcommand{\arraystretch}{1.18}
+\begin{tabularx}{\textwidth}{@{}lccccccc@{}}
+\toprule
+\textbf{System / Framework} & \textbf{Asset Focus} & \textbf{No LLM Code Exec} & \textbf{Two-Pass OOS Wall} & \textbf{FWER / DSR / PBO} & \textbf{FI Dur./Carry \& VIX TC} & \textbf{PIT Lags \& Bitemp. KG} & \textbf{Hash Chain \& RBAC} \\
+\midrule
+Alpha-GPT \citep{wang2023alphagpt} & Equities & Partial & No & No & No & No & No \\
+FinMem \citep{yu2024finmem} & Single Equities & Yes & No & No & No & No & No \\
+FinRobot \citep{yang2024finrobot} & Equities / Macro & No & No & No & No & No & No \\
+TradingAgents \citep{xiao2024tradingagents} & Equities & Yes & No & No & No & No & No \\
+R\&D-Agent-Quant \citep{li2025rdagent} & Equities & No & No & Partial & No & No & No \\
+\midrule
+\textbf{\texttt{fi-agentos} (Ours)} & \textbf{Rates \& Credit} & \textbf{Yes (DSL)} & \textbf{Yes ($\le$1 bit)} & \textbf{All + HAC} & \textbf{Yes} & \textbf{Yes} & \textbf{Yes (SHA-256)} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{LLM Quantitative Agents and Look-Ahead Contamination.} Multi-agent financial frameworks \citep{wang2023alphagpt, yu2024finmem, yang2024finrobot, xiao2024tradingagents, li2025rdagent} focus predominantly on equities, frequently permitting arbitrary code execution or multi-round feedback loops without cumulative multiple-testing deflation. Crucially, \citet{lopezlira2025memorization} demonstrate the \emph{memorization problem}: pretrained LLMs exhibit illusory forecasting skill within their pretraining windows because parametric recall is observationally confounded with economic skill, and neither prompt restrictions nor entity anonymization reliably eliminates leakage. Consequently, historical backtesting of LLM-proposed ideas can reject bad ideas but can never by itself certify forward alpha; only post-cutoff forward tracking establishes out-of-time validity.
+
+\paragraph{Multiple Testing, Fixed-Income Microstructure, and MRM.} Our quantitative engine operationalizes \citet{harvey2016cross} multiple-testing hurdles, \citet{bailey2014deflated} Deflated Sharpe Ratio (DSR), \citet{bailey2017probability} CSCV PBO, \citet{lopezdeprado2018advances} embargoed splits, and \citet{newey1987simple} HAC covariance estimation alongside corporate bond liquidity stress \citep{bessembinder2018capital}, \citet{merton1974pricing} / KMV \citep{crosbie2003modeling} structural credit, and enterprise risk principles informed by \citet{fed2011sr117} and \citet{fed2026sr262}.
+
+% ==============================================================================
+% SECTION 3: SYSTEM ARCHITECTURE
+% ==============================================================================
+\section{System Architecture and Five-Agent Research Pod}
+
+\texttt{fi-agentos} enforces separation of duties across three trust layers (Figure~\ref{fig:arch}): a disk-snapshotted PIT data and bitemporal knowledge substrate, a five-agent research pod executing atop an audited micro-kernel and deterministic quantitative engine, and a governance perimeter implementing tamper-evident hash-chained auditing, server-bound RBAC human PM sign-off, and forward paper-trading tracking.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig1_architecture.pdf}
+  \caption{Three-layer architecture of the Fixed-Income Agentic Research OS (\texttt{fi-agentos}). All five agents execute through whitelisted declarative tools on an 81-line audited micro-kernel; no agent possesses shell, filesystem, code-execution, or order-routing capabilities.}
+  \label{fig:arch}
+\end{figure}
+
+\subsection{Audited Micro-Kernel and Role Separation}
+
+Every model turn passes through an 81-line micro-kernel (\texttt{agentos/kernel.py}) enforcing per-agent tool grants (\texttt{PermissionError} on ungranted calls), hard turn and token caps, truncated-output rejection on \texttt{max\_tokens}, structured error return for autonomous model self-recovery, and provider neutrality (\texttt{agentos/llm.py}) across Google Gemini, Anthropic Claude, AWS Bedrock, Google Vertex AI, Microsoft Foundry, OpenAI-compatible on-prem endpoints (vLLM), and offline record/replay cassettes. Table~\ref{tab:agents} specifies tool grants and invariants for each pod role.
+
+\begin{table}[H]
+\centering
+\caption{Five-agent research pod role separation, tool grants, budgets, and hard architectural invariants.}
+\label{tab:agents}
+\scriptsize
+\renewcommand{\arraystretch}{1.18}
+\begin{tabularx}{\textwidth}{@{}p{2.3cm}p{4.6cm}p{1.6cm}X@{}}
+\toprule
+\textbf{Agent} & \textbf{Granted Tools} & \textbf{Caps (Turns / Tok)} & \textbf{Binding Architectural Constraint} \\
+\midrule
+\textbf{1. Anomaly} & \texttt{market\_snapshot}, \texttt{credit\_intel} & 6 / 100k & Read-only scan of SOFR dispersion, swap spreads, Primary Dealer HY, Fallen Angels, 144A supply, Merton \& Curve RV. \\
+\textbf{2. Catalyst / KG} & \texttt{list\_entities}, \texttt{next\_documents}, \texttt{add\_events} & 12 / 250k & Extracts typed credit events (22-class taxonomy) into existing issuer/theme nodes; strictly live-only, never backtested. \\
+\textbf{3. Quant Researcher} & \texttt{list\_universe}, \texttt{kg\_context}, \texttt{trial\_history}, \texttt{suggest\_families}, \texttt{credit\_intel}, \texttt{backtest\_in\_sample}, \texttt{submit\_hypothesis} & 30 / 600k & Sees in-sample data only. Every distinct IS test increments $N$ and updates deflated hurdles. Guided by Beta--Bernoulli Thompson sampling \citep{thompson1933likelihood}. \\
+\textbf{4a. Evaluator (Pass 1)} & \texttt{record\_verdict} & 3 / 60k & Sole agent with OOS holdout visibility and all 7 gates. Can veto a pass; \emph{cannot} promote a gate failure (enforced in code). \\
+\textbf{4b. Evaluator (Pass 2)} & \texttt{record\_feedback} & 3 / 40k & \textbf{Blind to OOS statistics and holdout gate flags.} Writes the only natural-language feedback returned to the Researcher. \\
+\textbf{5. Structuring \& Brief} & \texttt{credit\_intel}, \texttt{live\_signals}, \texttt{market\_snapshot}, \texttt{theme\_pressure}, \texttt{recent\_research}, \texttt{value\_trap\_audit}, \texttt{portfolio\_summary}, \texttt{credit\_desk\_summary}, \texttt{sync\_desk\_memos}, \texttt{emit\_trade\_memo}, \texttt{write\_brief} & 10 / 180k & Runs deterministic Value-Trap screening, syncs deduplicated 4-archetype PM Trade Memos with Walk-Forward Proof Cards and kill criteria; zero order tools. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Two-Pass Holdout Isolation and Bounded Information Leakage}
+
+Prompt-based confidentiality rules fail reliably under iterative LLM critique: a single-pass evaluator with access to holdout statistics can inadvertently reveal OOS sign, magnitude, or regime behavior in free-text feedback. To enforce isolation structurally, \texttt{evaluator\_verdict()} (\texttt{agentos/agents.py}) splits evaluation into two strictly separated LLM sessions:
+\begin{itemize}
+  \item \textbf{Pass 1 (\texttt{evaluator}):} Receives the complete evaluation bundle (IS, OOS, all 7 gates, DSR, PBO, regime splits, drawdown) and writes a binding \texttt{promote}/\texttt{reject} verdict plus an internal model-risk critique stored exclusively for human reviewers. Crucially, the holdout record is committed to SQLite/Postgres \emph{before} invoking the LLM so a timeout or API failure cannot free the specification for re-evaluation.
+  \item \textbf{Pass 2 (\texttt{evaluator\_is}):} Receives \emph{only} in-sample metrics, in-sample gate statuses, and a single binary outcome (\texttt{promoted\_to\_human\_review} vs.\ \texttt{not\_promoted}) constructed by \texttt{researcher\_view()}, which strips all four holdout gate flags and obscures whether rejection came from a gate failure or an evaluator veto.
+\end{itemize}
+
+\paragraph{Leakage Bound.} We deliberately do \emph{not} claim zero information leakage: because the binary promotion bit depends on OOS outcomes, Pass 2 structurally eliminates direct OOS metric disclosure through the natural-language feedback channel while \emph{bounding holdout leakage to at most one bit per submission}. Across repeated submissions, observable rejection rates and economically related hypotheses could still leak cumulative holdout information; \texttt{same\_signal()} mitigates near-duplicate re-testing by refusing submissions with $|\rho| \ge 0.95$ against previously submitted specs on the same target, though moderately correlated variants ($|\rho| < 0.95$) remain an inherent tension in iterative search.
+
+% ==============================================================================
+% SECTION 4: POINT-IN-TIME DATA & BITEMPORAL KG
+% ==============================================================================
+\section{Point-in-Time Data Substrate and Bitemporal Knowledge Graph}
+
+Every data source is disk-snapshotted under \texttt{data/snapshots/} for deterministic offline replay and stored in a portable SQLite / Postgres + TimescaleDB schema. As of December 31, 2026, \texttt{data/agentos.db} stores \textbf{300 time series} spanning \textbf{1954-07-01 through 2026-12-30} (\textbf{621,768 observations}), \textbf{16 multi-decade credit curve \& basis ETF total-return panels}, \textbf{242,543 daily ETF holdings}, \textbf{546,722 SEC N-PORT bond rows across 76 month-ends (2020--2026)}, \textbf{146,730 bond spread observations}, \textbf{120,364 DTCC single-name CDS rows}, \textbf{2,233 PIT XBRL snapshots across 96 CIKs}, \textbf{370 TMT Form 8-K debt-refinancing filings across 48 issuers}, and \textbf{26,058 filings and news documents} (Table~\ref{tab:data}).
+
+\begin{table}[H]
+\centering
+\caption{Production point-in-time data substrate inventory (as of December 31, 2026) and exact publication-lag calendar.}
+\label{tab:data}
+\scriptsize
+\renewcommand{\arraystretch}{1.18}
+\begin{tabularx}{\textwidth}{@{}p{2.9cm}p{3.9cm}p{1.9cm}p{1.7cm}X@{}}
+\toprule
+\textbf{Data Layer} & \textbf{Sources} & \textbf{DB Volume} & \textbf{PIT Lag} & \textbf{Anti-Lookahead \& Coverage Notes} \\
+\midrule
+Rates, Curves \& Macro & 43 FRED series (11 UST tenors, TIPS, breakevens, BB/B/CCC OAS, SLOOS), Treasury.gov & 621,768 series rows (300 sids) & 1d / 5d / 30d & ALFRED initial-release vintages (\texttt{output\_type=4}); 5d weekly macro, 30d SLOOS. \emph{Note:} FRED caps ICE BofA OAS series to a trailing 3y window (\texttt{2023-12-26}--present), whereas \texttt{BAA10Y} spans \texttt{1986--2026}. \\
+OFR Stress, Funding \& Swaps & U.S.\ Treasury OFR FSI (2000--2026), NY Fed SOFR, repo dispersion \& Primary Dealers; DTCC SOFR swaps & 1,144 swaps; 9,685 UST curve & \textbf{2d} (OFR) / 1d / 7d & \textbf{OFR FSI officially lagged 2 business days} (\texttt{PUB\_LAG\_BDAYS}); Primary Dealer positions lagged 7 bdays; cadence-matched \texttt{ffill} limits. \\
+Credit, CDS \& Daily TRACE & DTCC CFTC/SBSDR CDS; 7 FINRA TRACE aggregates; SandBase daily FINRA TRACE (83 CUSIPs + detail) & 120,364 CDS; 91,028 TRACE & 2d / 22d / EOD & Daily TRACE aggregates lagged 2 bdays; \textbf{89,255 daily CUSIP G-spreads (\texttt{2021-01-04}--\texttt{2026-12-30})} vs.\ 11-tenor UST curve; includes matured 2022--2026 bonds. \\
+36 ETFs, 16 TR \& SEC N-PORT & SEC Rule 6c-11 holdings; 14--24y TR (\texttt{VCSH}/\texttt{VCIT}/\texttt{VCLT}/\texttt{SJNK}/\texttt{ANGL}/\texttt{BKLN}/\texttt{HYG}/\texttt{LQD}); 216 N-PORT XMLs & 242,543 holds; 546,722 N-PORT & 1d / Filing & YTW over UST curve; \textbf{76 month-ends (2020--2026)} evaluated cash-bond prices; powers 6 dur-matched ETF indices \& 1,284 performing curves. \\
+Hybrid Credit Ratings & Daily ETF-implied tiers (\texttt{QLTA}, \texttt{LQDB}, \texttt{HYBB}, \texttt{FALN}/\texttt{ANGL}, \texttt{CLOA}/\texttt{BCLO}); SEC 17g-7 XML & 101,817 tiers; 99 transitions & Daily (month-end rebal.) / 365--730d & Coverage-guarded migration detector (transitions reflect ETF index rebalance cadence, typically month-end, not instantaneous agency actions); statutory 365d/730d \texttt{known\_date} on NRSRO XML. \\
+PIT XBRL \& TMT 8-K Refi & SEC EDGAR \texttt{companyfacts} (debt, cash, EBITDA, LTM FCF, shares) + 8-K Items 1.01/2.03/2.04 & 2,233 fund.\ (96 CIKs); 370 8-Ks (48 TMT) & Filing date & Strict \texttt{filed <= as\_of}; exact interim LTM via $\text{FY}_{\text{prior}} + \text{YTD}_{\text{cur}} - \text{YTD}_{\text{prior}}$ with \texttt{period\_end} dedup; 89,492 parent equity closes for event studies. \\
+Bitemporal KG \& Feeds & SEC 8-K (18,301), News RSS (6,362), Finnhub (1,191), Polygon (204), GDELT, X & 26,058 docs; 3,158 nodes; 1,331 edges & Immutable \texttt{known\_time} & Edges store both \texttt{valid\_time} and \texttt{known\_time}; queryable \texttt{as\_of}; live catalysts strictly excluded from historical backtests. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ==============================================================================
+% SECTION 5: DECLARATIVE DSL & FIXED-INCOME ECONOMIC ENGINE
+% ==============================================================================
+\section{Declarative DSL, Fixed-Income Economics, and Statistical Inference}
+
+\subsection{Whitelist-Validated Hypothesis Grammar}
+
+The Quant Researcher never generates Python or SQL code. Every hypothesis is a declarative JSON object validated both by strict tool schemas and by \texttt{research.validate()}:
+\begin{equation}
+  \mathcal{H} = \Big(\text{target} \in \mathcal{T},\; h \in \{5,10,20,60\},\; \text{feature} \in \mathcal{F},\; \tau \in \{\texttt{level\_z}, \texttt{change}, \texttt{change\_z}\},\; w \in \{5,20,60,120,250\},\; d \in \{\pm 1\},\; \mathcal{R}\Big),
+\end{equation}
+where $|\mathcal{T}| = 19$ targets and $|\mathcal{F}| = 294$ PIT-lagged features in the legacy 105-trial retrospective audit (expanded in the live engine to \textbf{21 liquid tradable targets} across \textbf{300 PIT-lagged series} under \texttt{tradable\_only=True}), and $\mathcal{R}$ is an optional single-condition regime filter. Each canonical specification hashes to a 12-character \texttt{spec\_hash}.
+
+\subsection{Dynamic Par-Bond Duration, Convexity, Carry, and VIX-Scaled Costs}
+
+For non-ETF yield or spread targets with lagged semi-annual par yield $y_t^{\text{par}}$ (decimal), effective tenor $T$ (years), and directional position $p_t = \text{sign}(s_t) \in \{-1, 0, +1\}$ (where $p_t = -1$ denotes long bond / long credit risk when predicting yields or spreads fall), the engine computes time-varying semi-annual par-bond modified duration:
+\begin{equation}
+  D_{\text{mod}}(y_t^{\text{par}}, T) = \frac{1 - \left(1 + \frac{y_t^{\text{par}}}{2}\right)^{-2T}}{y_t^{\text{par}}}, \qquad y_t^{\text{par}} \in [0.0025,\, 0.30].
+\end{equation}
+For credit OAS indices, $y_t^{\text{par}}$ sums the lagged matched-maturity Treasury yield (\texttt{DGS5} for HY, \texttt{DGS10} for IG) and lagged OAS. For the 2s10s slope (\texttt{T10Y2Y}), we size positions \textbf{DV01-neutrally} per \$1 of 10Y notional hedged by $D_{\text{mod},10}/D_{\text{mod},2}$ of 2Y notional so parallel curve shifts cancel, yielding slope return sensitivity $D_t = D_{\text{mod},10}$ (rather than equal-notional $D_{10} - D_2$).
+
+Over holding horizon $h$ business days with realized yield/spread change $\Delta y_{t,t+h}$ (in basis points, so $\Delta y / 10^4$ in decimal), a second-order Taylor expansion of bond price gives realized \textbf{modeled net-of-cost return in basis points}:
+\begin{equation}
+  r_{t}^{\text{net}} = \underbrace{p_t \cdot \Delta y_{t,t+h} \cdot D_t}_{\text{First-order price return (bp)}} \;-\; \underbrace{p_t \cdot \frac{1}{2} D_t (D_t + 1) \frac{(\Delta y_{t,t+h})^2}{10{,}000}}_{\text{Second-order convexity (bp)}} \;-\; \underbrace{p_t \cdot C_{t,h}}_{\text{Carry / financing (bp)}} \;-\; \underbrace{|p_t - p_{t-h}| \cdot \text{TC}_t}_{\text{Modeled bid--ask cost (bp)}}.
+\end{equation}
+\paragraph{Numerical Validation Against Exact Bond Repricing.} Validating Eq.~(2)--(3) against exact semi-annual par-bond full repricing across $T \in \{2, 5, 10, 30\}$\,years, $y_0 \in \{2\%, 5\%, 8\%\}$, and shocks $\Delta y \in \{\pm 25, \pm 100\}$\,bp yields a maximum absolute approximation error of \textbf{3.30\,bp} for $\pm 25$\,bp moves across all tenors, and \textbf{4.62\,bp} for $\pm 100$\,bp shocks across all tenors $T \le 10$\,years (at $T=30$\,years and $y_0=2\%$, an extreme 100\,bp jump introduces a 74.67\,bp cubic-term error on a $\sim 2{,}400$\,bp move, or $\sim 3\%$ relative error).
+
+Carry $C_{t,h}$ captures Treasury financing $(y_{t-1} - f_{t-1})\cdot 100 \cdot \frac{h}{252}$ (vs.\ lagged SOFR/EFFR), 2s10s slope carry, and credit spread carry net of modeled annualized default/downgrade drag $\delta_{\text{def}}$ (15\,bp/yr IG, 45\,bp/yr BB, 120\,bp/yr broad HY, 160\,bp/yr single-B, 400\,bp/yr CCC). Modeled one-way transaction costs scale with lagged VIX stress \citep{bessembinder2018capital} and an explicit sensitivity multiplier $m_{\text{TC}}$ (default $1.0$):
+\begin{equation}
+  \text{TC}_t = m_{\text{TC}} \cdot \text{TC}_{\text{base}} \cdot \text{clip}\!\left(1 + \frac{\max(0, \text{VIX}_{t-1} - 20)}{20},\; 1.0,\; c_{\max}\right),
+\end{equation}
+with $\text{TC}_{\text{base}} \in [1.5, 60]$\,bp and $c_{\max} \in [2.0\times, 4.0\times]$. We distinguish explicitly between these \emph{modeled} transaction-cost and default-drag assumptions (whose sensitivity we sweep across $0\times$--$2.0\times$ in Section~\ref{sec:empirical}) and \emph{observed} execution costs on dividend-reinvested ETF excess-return targets (\texttt{ETF\_HY\_XS\_UST}, \texttt{ETF\_IG\_XS\_UST}).
+
+\subsection{Exact Statistical Estimator Definitions and Gate Reconciliation}
+
+To avoid any ambiguity between binding promotion gates and supplementary model-risk diagnostics, we state every statistical estimator explicitly:
+
+\begin{enumerate}
+  \item \textbf{Non-Overlapping Spearman Rank-IC $t$-Statistic ($t_{\text{IS}}, t_{\text{OOS}}$):} Constructed by subsampling the joint signal--label dataframe at stride $h$ (\texttt{iloc[::h]}), yielding $n$ non-overlapping $h$-day observations. Given Spearman rank correlation $\hat{\rho}_S = \text{corr}(\text{rank}(s), \text{rank}(\Delta y))$, we compute $t = \hat{\rho}_S \sqrt{(n-2)/\max(10^{-9}, 1 - \hat{\rho}_S^2)}$. This estimator measures \emph{gross directional rank predictability} independent of transaction costs; it enters Gate 1 (IS deflation), Gate 4 (OOS sign match), and the legacy Gate 5 benchmark in Section~\ref{sec:empirical}.
+  \item \textbf{Non-Overlapping Net Sharpe ($\text{SR}^{\text{net}}$) and Daily-Tranched Net Sharpe ($\text{SR}^{\text{tranched}}$):} For each calendar offset $o \in \{0, \dots, h-1\}$, cohort $o$ rebalances every $h$ days on \texttt{iloc[o::h]}, earning net return vector $r^{(o)}$ via Eq.~(3) and annualized Sharpe $\text{SR}^{(o)} = \frac{\bar{r}^{(o)}}{s(r^{(o)})}\sqrt{252/h}$. Gate 6 requires both daily-tranched $\text{SR}^{\text{tranched}} = \frac{1}{h}\sum_{o=0}^{h-1}\text{SR}^{(o)} > 0$ and exact daily MTM $\text{SR}^{\text{MTM}} > 0$. Daily tranching substantially reduces sensitivity to arbitrary calendar rebalancing phase selection (though it does not eliminate finite-sample uncertainty or regime dependence).
+  \item \textbf{Newey--West HAC $t$-Statistic ($t_{\text{HAC}}$):} Computed over the chronologically interleaved series of all $h$ overlapping daily-tranched cohort net returns $x_t$ (mean $\bar{x}$, residuals $e_t = x_t - \bar{x}$) using the Bartlett kernel with truncation lag $L = h - 1$ \citep{newey1987simple}:
+  \begin{equation}
+    \hat{\Omega}_{\text{NW}} = \hat{\gamma}_0 + 2\sum_{\ell=1}^{L}\!\left(1 - \frac{\ell}{L+1}\right)\hat{\gamma}_\ell, \qquad t_{\text{HAC}} = \frac{\bar{x}}{\sqrt{\hat{\Omega}_{\text{NW}}/n_{\text{all}}}}.
+  \end{equation}
+  Unlike $t_{\text{OOS}}$ (which tests gross rank IC), $t_{\text{HAC}}$ tests whether \emph{net-of-cost portfolio returns} have a statistically non-zero mean after serial overlap and transaction costs. In our Section~\ref{sec:empirical} retrospective audit under legacy Gate 5 ($t_{\text{OOS}} \ge 1.50$), \texttt{T\#105} cleared gross rank IC ($1.94$) while failing HAC ($t_{\text{HAC}} = 0.33$) because trading costs erased economic profitability; accordingly, the hardened live engine (Table~\ref{tab:gates}) upgrades Gate 5 directly to binding daily-tranched \texttt{oos\_hac\_t\_above\_1.5} ($t_{\text{HAC}} \ge 1.50$).
+  \item \textbf{Multiple-Testing Hurdles (Running Bonferroni, Final-$N$ Bonferroni, and Online Alpha-Spending):} The testing family is defined strictly as every distinct canonical \texttt{spec\_hash} ever evaluated via \texttt{backtest\_in\_sample()} or \texttt{submit\_hypothesis()} across all runs, providers, and prompts ($N = 105$ in our dataset). Crucially, evaluating each test $k$ against a running Bonferroni threshold $\alpha / k$ does \emph{not} hold family-wise error rate (FWER) at 5\% across sequential looks (summing $0.05/k$ for $k=1\dots 105$ reaches $\approx 26\%$). We therefore report three complementary hurdles: (a) running Bonferroni $z(1 - \alpha/2k)$ (used online during exploration), (b) \textbf{Final-$N$ fixed-horizon Bonferroni} $z(1 - \alpha/2N) = 3.49$ at $N=105$ (controlling FWER $\le 5\%$ under arbitrary dependence across the completed 105-spec family), and (c) \textbf{Online Alpha-Spending FWER} implemented in \texttt{research.alpha\_spending\_hurdle(k)} allocating $\alpha_k = \frac{6\alpha}{\pi^2 k^2}$ (since $\sum_{k=1}^{\infty} \alpha_k = \alpha = 0.05$, rigorously controlling sequential FWER $\le 5\%$ without knowing final $N$ in advance).
+  \item \textbf{Supplementary Proof-Card Diagnostics (DSR and CSCV PBO):} \citet{bailey2014deflated} Deflated Sharpe Ratio (correcting for skewness, kurtosis, sample size, and $N$ trials) and \citet{bailey2017probability} CSCV PBO (6 chronological IS blocks, 20 balanced splits across lookback windows) are attached to every Proof Card alongside regime splits and marginal Sharpe delta as \emph{mandatory human-review diagnostics} rather than binding automated promotion gates so human PMs inspect full statistical inference without incentivizing agents to search directly against a single composite threshold.
+\end{enumerate}
+
+\begin{table}[H]
+\centering
+\caption{The seven binding deterministic promotion gates enforced by \texttt{research.evaluate()}, including daily-tranched Newey--West HAC $t \ge 1.50$ as binding Gate 5. DSR, CSCV PBO, and online alpha-spending hurdles are attached to every Proof Card for human PM / second-line review.}
+\label{tab:gates}
+\scriptsize
+\renewcommand{\arraystretch}{1.18}
+\begin{tabularx}{\textwidth}{@{}clllX@{}}
+\toprule
+\textbf{\#} & \textbf{Gate Identifier} & \textbf{Scope} & \textbf{Binding Rule} & \textbf{Risk Mitigated} \\
+\midrule
+1 & \texttt{is\_significant\_after\_deflation} & IS & $t_{\text{IS}} \ge z(1 - \frac{0.05}{2N})$ & Multiple-testing inflation across logged trial registry. \\
+2 & \texttt{walk\_forward\_holds} & IS & 5-fold WF: $t_{\text{pool}} > 0$, $\ge 60\%$ pos.\ folds & Regime-specific IS luck; fails closed on short history. \\
+3 & \texttt{oos\_sample\_size} & OOS & $n_{\text{OOS}} \ge 20$ non-overlapping periods & Small-sample holdout noise. \\
+4 & \texttt{oos\_same\_sign} & OOS & $\text{IC}_{\text{OOS}} > 0$ & Sign inversion / regime break out-of-sample. \\
+5 & \texttt{oos\_hac\_t\_above\_1.5}$^\star$ & OOS & $t_{\text{HAC}} \ge 1.50$ (daily-tranched) & Weak net-of-cost holdout returns \& phase luck (upgraded from legacy single-phase $t_{\text{OOS}}$). \\
+6 & \texttt{oos\_net\_sharpe\_positive} & OOS & $\text{SR}_{\text{OOS}}^{\text{tranched}} > 0 \;\wedge\; \text{SR}_{\text{OOS}}^{\text{MTM}} > 0$ & Cost/carry erosion across daily-tranched and exact daily MTM portfolios. \\
+7 & \texttt{not\_redundant} & Book & $\max_j |\rho(s, s_j)| < 0.70$ & Duplicate factor concentration across pending/approved book. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ==============================================================================
+% SECTION 6: CROSS-SECTIONAL CREDIT & VALUE-TRAP SCREENING
+% ==============================================================================
+\section{Cross-Sectional Credit Alpha and Experimental Value-Trap Screening}
+
+\subsection{Exact Black--Scholes--Merton (1974) Solver and Selection Diagnostics}
+
+For listed corporate issuers linked via OpenFIGI and SEC CIK (\texttt{issuer\_ref}: 4,451 issuers), \texttt{agentos/cross\_sectional.py} solves the coupled Black--Scholes--Merton (1974) / Moody's KMV nonlinear equations \citep{merton1974pricing, crosbie2003modeling} for unobserved asset value $V_A$ and asset volatility $\sigma_A$:
+\begin{equation}
+  E = V_A \Phi(d_1) - D e^{-rT}\Phi(d_2), \qquad \sigma_E = \frac{V_A}{E}\Phi(d_1)\sigma_A, \qquad DD = d_2, \quad \text{PD}_{1\text{Y}}^{\text{RN}} = \Phi(-DD), \quad s_{\text{BSM}} = -\frac{1}{T}\ln(1 - \text{LGD}\cdot\text{PD}_{1\text{Y}}^{\text{RN}}),
+\end{equation}
+using live market capitalization $E$ (spot price $\times$ strictly PIT SEC XBRL \texttt{shares\_out}), 60d realized equity volatility $\sigma_E$, 1Y UST risk-free rate $r$ (4.77\% in late Dec 2026), and KMV default point $D = \text{ST Debt} + 0.5\cdot\text{LT Debt}$ (\texttt{filed <= as\_of}). Throughout, $\text{PD}_{1\text{Y}}^{\text{RN}}$ is a \emph{model-implied risk-neutral 1-year default probability}, not an observed physical default frequency.
+
+\paragraph{Solved vs.\ Proxy-Fallback Selection Analysis.} Of 61 scored issuers, exact BSM converged on \textbf{28 issuers} while \textbf{33 issuers} fell back transparently to \texttt{equity\_stress\_proxy}. Comparing the two cohorts reveals non-random structural selection: the 28 BSM-solved issuers are materially more high-yield tilted (\textbf{28.6\% HY}, median bond spread \textbf{113.6\,bp}, median 60d equity volatility \textbf{33.6\%}) than the 33 fallback issuers (\textbf{9.1\% HY}, median spread \textbf{103.0\,bp}, median volatility \textbf{29.7\%}), because large IG financial institutions and foreign IFRS filers frequently lack standard US-GAAP \texttt{LongTermDebt} or \texttt{EntityCommonStockSharesOutstanding} tags.
+
+\subsection{Point-in-Time XBRL LTM Fundamentals and Fail-Closed Value-Trap Screening}
+
+To complement structural screens, \texttt{value\_trap\_audit()} implements an \emph{experimental deterministic screening mechanism} combining strictly PIT SEC EDGAR XBRL ratios, material 8-K distress filings, and live LME/covenant news scanning. Three domain-specific accounting and filing controls govern the screen:
+\begin{enumerate}
+  \item \textbf{Exact SEC XBRL Interim LTM Formula \& GAAP Non-Recurring Caveat:} Because SEC 10-Q filings do not report standalone Q4 rows and report cash-flow D\&A on a year-to-date (YTD) basis, \texttt{fundamentals.py} computes interim LTM strictly via $\text{LTM} = \text{FY}_{\text{prior}} + \text{YTD}_{\text{cur}} - \text{YTD}_{\text{prior}}$ (incorporating \texttt{DepreciationAmortizationAndAccretionNet} and \texttt{InterestExpenseNonoperating} tags) with fiscal \texttt{period\_end} deduplication (yielding $2.10\times$ net leverage for Intel, $+\$12.02$\,B unadjusted GAAP LTM EBITDA for Boeing, and $6.99\times$ net leverage for Charter). \emph{Public-data accounting caveat:} unadjusted SEC XBRL GAAP operating income includes non-recurring items stripped out of paid Street Adjusted EBITDA feeds---specifically Boeing's Q4 2025 $\approx \$9.6$\,B divestiture gain (leaving recurring EBITDA near $\approx \$2.4$\,B, $\approx 10\times$ leverage, $\approx 1\times$ coverage) and Charter's Q3 2026 $\$6.326$\,B non-cash franchise impairment plus partial-quarter Cox contribution after its August 19, 2026 close.
+  \item \textbf{Fail-Closed \texttt{UNKNOWN} for Uncovered Foreign IFRS Issuers:} Foreign private issuers (e.g., Stellantis \texttt{STLA}, Nissan \texttt{NSANY}) file Forms 20-F/6-K under IFRS and therefore have zero US-GAAP XBRL rows and zero Form 8-K filings. Rather than defaulting to \texttt{LOW}, \texttt{value\_trap\_audit()} fails closed to \texttt{UNKNOWN} (\texttt{coverage\_status="unknown\_no\_usgaap\_8k"}).
+  \item \textbf{Material Distress 8-K Separation:} The distress filter separates material credit-distress 8-K items (Items 1.03 bankruptcy, 2.04 acceleration, 2.06 impairment, 3.01 delisting, and 4.02 non-reliance) from routine Item 5.02 executive departures, yielding a discriminating distribution across the December 24--28 BSM cohort of \textbf{17 \texttt{LOW} (60.7\%) / 2 \texttt{MODERATE} (7.1\%) / 9 \texttt{HIGH} (32.1\%)} (Table~\ref{tab:merton_vt}; Figure~\ref{fig:cross}A plots the $N=35$ in-window cohort).
+\end{enumerate}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig4_cross_sectional_merton.pdf}
+  \caption{Cross-sectional credit snapshot (late December 2026). \textbf{A:} Exact BSM-Merton (1974) Distance-to-Default vs.\ live bond YTW spread (excluding call-risk-flagged issues) across $N=35$ in-window solved issuers from the 96-CIK database ($1 \le DD \le 9$, spread $\le 450$\,bp: 21 \texttt{LOW}, 4 \texttt{MODERATE}, 10 \texttt{HIGH}; Table~\ref{tab:merton_vt} details the December 24--28 $N=28$ cohort). \textbf{B:} \texttt{HYG} curve relative-value sensitivity ($N=1{,}120$ bonds not flagged as call-risk) across round-trip spread hurdles from 0 to 100 spread bp (top axis: approximate price-point equivalent at 3.32y median duration).}
+  \label{fig:cross}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\caption{Cross-sectional BSM-Merton (1974) and experimental Value-Trap screening outputs (late December 2026, $r_f = 4.77\%$, unadjusted SEC XBRL GAAP LTM and material 8-K distress filter). GAAP XBRL ratios for \texttt{BA} and \texttt{CHTR} reflect unadjusted non-recurring items noted in \S6.2.}
+\label{tab:merton_vt}
+\scriptsize
+\renewcommand{\arraystretch}{1.18}
+\begin{tabularx}{\textwidth}{@{}llcccccl@{}}
+\toprule
+\textbf{Issuer} & \textbf{Screen Role} & \textbf{BSM $DD$} & \textbf{RN 1Y PD} & \textbf{Bond Sp.} & \textbf{PIT XBRL Ratio} & \textbf{Screen Risk} & \textbf{Triggered Screening Flags} \\
+\midrule
+Skydance / Para.\ (\texttt{SKYD}) & Bearish BSM & 1.52 & 6.45\% & 385.9\,bp & \$13.67B Net Debt & \color{Crimson}\textbf{HIGH} & 1 material distress 8-K, 1 catalyst hit \\
+Charter (\texttt{CHTR}) & Bearish BSM & 2.11 & 1.75\% & 237.9\,bp & 6.99$\times$ Net Lev. & \color{Crimson}\textbf{HIGH} & Lev.\ $+2.63\times$ QoQ (incl.\ \$6.33B impairment), 0.29$\times$ Cash/ST \\
+Intel (\texttt{INTC}) & Bearish BSM & 2.39 & 0.85\% & 162.6\,bp & 2.10$\times$ Net Lev. & \color{Teal}\textbf{LOW} & 11.32$\times$ Int.\ Cov., 5.72$\times$ Cash/ST (3 Item 5.02 notes) \\
+Boeing (\texttt{BA}) & Fundamental & --- & --- & --- & 2.10$\times$ GAAP$^\dagger$ & \color{Crimson}\textbf{HIGH} & Unadj.\ GAAP incl.\ $\approx$\$9.6B Q4 gain ($\approx$10$\times$ ex-gain); 2 catalyst hits \\
+PG\&E (\texttt{PCG}) & Bullish Catch-up & 5.70 & 0.00\% & 180.9\,bp & 0.90$\times$ Cash/ST & \color{Teal}\textbf{LOW} & Zero distress flags; wide vs.\ BSM implied \\
+OneMain (\texttt{OMF}) & Bullish Catch-up & 4.24 & 0.001\% & 235.0\,bp & \$21.56B Net Debt & \color{Crimson}\textbf{HIGH} & 2 live catalyst keyword hits \\
+Stellantis (\texttt{STLA}) & Curve RV Cheap & --- & --- & $>285$\,bp net & Foreign IFRS & \color{Amber}\textbf{UNKNOWN} & Fail-closed: no US-GAAP XBRL or 8-K coverage \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{HYG Curve RV Spread-Hurdle Sensitivity}
+
+In \texttt{curve\_rv\_screen()}, the round-trip hurdle \texttt{tc\_bp} is specified in \textbf{spread basis points} (\texttt{tc\_hurdle\_unit="spread\_bp"}), comparing each bond's YTW spread against its $(\text{sector}, \text{rating\_tier}, \text{duration\_bucket})$ peer median. Across $N=1{,}120$ \texttt{HYG} bonds not flagged as call-risk on 2026-12-24 (median modified duration $3.32$\,years), Figure~\ref{fig:cross}B maps the full sensitivity curve from $0$ to $100$ spread bp: the deadband absorbs \textbf{24.7\%} at 15\,bp ($\approx 0.50$ price pts), \textbf{34.2\%} at 25\,bp ($\approx 0.83$\,pts), \textbf{47.2\%} (529 bonds) at the baseline 45\,bp ($\approx 1.49$\,pts), \textbf{55.0\%} at 60\,bp ($\approx 1.99$\,pts), and \textbf{68.0\%} at 100\,bp ($\approx 3.32$\,pts).
+
+% ==============================================================================
+% SECTION 7: GOVERNANCE & AUDITABILITY
+% ==============================================================================
+\section{Institutional Governance Controls and Auditability}
+
+Four software-layer defense-in-depth controls operationalize governance principles informed by SR 11-7 and SR 26-2 across SQLite and Enterprise Postgres + TimescaleDB deployments:
+
+\begin{enumerate}
+  \item \textbf{Tamper-Evident SHA-256 Hash-Chained Append-Only Audit Log.} Every agent goal, raw LLM turn, exact tool I/O, re-evaluation record, crash recovery, and human review is inserted into \texttt{audit} (guarded by \texttt{BEFORE UPDATE} / \texttt{BEFORE DELETE} triggers) and chained into \texttt{audit\_chain}:
+  \begin{equation}
+    h_i = \text{SHA-256}\!\left(h_{i-1} \,\|\, i \,\|\, \text{run\_id}_i \,\|\, \text{agent}_i \,\|\, \text{kind}_i \,\|\, \text{payload}_i \,\|\, \text{ts}_i\right), \qquad h_0 = \texttt{"GENESIS"}.
+  \end{equation}
+  \texttt{verify\_audit\_chain()} enforces both cryptographic hash continuity and 100\% row coverage, failing closed if any row is altered or unchained (and transparently reporting 204 pre-chain legacy rows alongside 281 verified chained rows in our production DB). On Postgres (\texttt{storage\_pg.py}), audit writes serialize under \texttt{pg\_advisory\_xact\_lock} with pre-drawn \texttt{nextval()} IDs. Because database triggers alone cannot stop a sufficiently privileged DBA, we explicitly classify the current implementation as \emph{tamper-evident append-only logging}, reserving strict WORM immutability for firm-VPC deployment with external AWS S3 Object Lock archival.
+  \item \textbf{Server-Bound RBAC and Revocable Human PM Gate.} When optional Bearer-token RBAC (\texttt{viewer} / \texttt{reviewer} / \texttt{admin}) is enabled, credentials are checked via constant-time \texttt{hmac.compare\_digest} and approval/revocation actor identity is bound server-side (rejecting client-supplied reviewer mismatch with HTTP \texttt{403}). Approvals use compare-and-set SQL updates, rejections mandate a rationale, approved signals remain revocable (\texttt{/revoke}), startup recovers orphaned runs (\texttt{aborted\_on\_restart}), and \texttt{TrustedHostMiddleware} + same-site JSON checks guard against DNS rebinding and CSRF.
+  \item \textbf{Forward Paper-Trading Signal Ledger (\texttt{signal\_ledger}).} To address parametric LLM memorization \citep{lopezlira2025memorization}, every cycle appends forward paper calls for pending/approved signals and marks matured entries to market after $h$ business days. To date, the ledger holds 2 abstaining entries (2026-12-21 and 2026-12-28 for \texttt{T\#9}, both $|\text{signal\_z}| < 0.50$)---an active operational control accumulating evidence, not yet a demonstrated alpha track record.
+  \item \textbf{Offline Software Verification Suite.} \texttt{tests/test\_agentos.py} passes \textbf{67 of 67 deterministic offline tests} (zero LLM API calls), verifying DSL injection defenses, exact XBRL interim LTM arithmetic, 2d OFR publication lags, DV01-neutral 2s10s duration, linear-curve front-leg roll-down cancellation, short-ETF borrow-fee stress monotonicity, daily FINRA TRACE G-spread event \& dynamic tenor-rolled curve backtests, fail-closed \texttt{UNKNOWN} foreign-IFRS screening, two-pass direct-disclosure blocking, alpha-spending FWER bounds, SHA-256 chain tamper detection, RBAC anti-spoofing, and \textbf{rolling-cutoff code perturbation leakage checks} across multiple historical dates. We emphasize that automated software unit tests verify implementation fidelity and are \emph{distinct from independent institutional model validation}.
+\end{enumerate}
+
+% ==============================================================================
+% SECTION 8: RETROSPECTIVE EMPIRICAL EVALUATION
+% ==============================================================================
+\section{Retrospective Empirical Evaluation, Control Arm, and Sensitivity Analysis}
+\label{sec:empirical}
+
+We evaluate the complete record of \textbf{105 distinct specifications} explored autonomously across \textbf{8 completed production runs} (December 7--27, 2026; 26 specs from Anthropic Claude runs, 79 specs from Google Gemini 3.1 Pro runs). Because the unified \texttt{2021-01-01} OOS split was scored across all 105 specifications after development and overlaps LLM pretraining windows, we explicitly classify this benchmark as a \textbf{retrospective chronological evaluation} rather than pristine one-shot OOS testing.
+
+\subsection{Autonomous LLM Exploration vs.\ Random-DSL Null Control and Provider Comparison}
+
+To establish a quantitative control arm, we generated \textbf{500 randomly sampled valid DSL specifications} across all available features, targets, transforms, windows, horizons, and directions on the identical 294-series PIT panel. Figure~\ref{fig:funnel} and Table~\ref{tab:ablation} compare the autonomous LLM search against the random-DSL control and report Claude vs.\ Gemini exploration behavior.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig2_ablation_funnel.pdf}
+  \caption{Retrospective empirical evaluation on 1954--2026 fixed-income data (2-business-day OFR lag, DV01-neutral 2s10s). \textbf{A:} Pass rates of autonomous LLM exploration ($N=105$) versus a 500-spec Random Valid DSL control arm across naive, Final-$N$ Bonferroni, online alpha-spending FWER, all 7 engineering gates, and deployable (HAC \& DSR) criteria. \textbf{B:} Cumulative multiple-testing hurdles ($k=1\dots 105$) showing Claude ($n=26$) vs.\ Gemini 3.1 Pro ($n=72$ valid) exploration.}
+  \label{fig:funnel}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\caption{Retrospective evaluation funnel across 105 autonomous LLM specifications vs.\ 500 Random Valid DSL controls, plus Claude vs.\ Gemini provider breakdown (2-day OFR lag, fixed \texttt{2021-01-01} split).}
+\label{tab:ablation}
+\scriptsize
+\renewcommand{\arraystretch}{1.18}
+\begin{tabularx}{\textwidth}{@{}lccccc@{}}
+\toprule
+\textbf{Evaluation Stage / Criterion} & \textbf{All LLM ($N=105$)} & \textbf{Claude ($n=26$)} & \textbf{Gemini 3.1 ($n=79$)} & \textbf{Random DSL ($M=500$)} & \textbf{LLM / Null Ratio} \\
+\midrule
+Valid IS history ($n_{\text{IS}} \ge 20$) & 98 (93.3\%) & 26 (100.0\%) & 72 (91.1\%) & 342 (68.4\%) & $1.4\times$ \\
+Naive two-sided ($|t_{\text{IS}}| \ge 2.00$) & 24 (22.9\%) & 7 (26.9\%) & 17 (21.5\%) & 22 (4.4\%) & $5.2\times$ \\
+\textbf{Naive signed ($t_{\text{IS}} \ge 2.00$, hypothesized dir.)} & \textbf{21 (20.0\%)} & \textbf{7 (26.9\%)} & \textbf{14 (17.7\%)} & \textbf{9 (1.8\%)} & \textbf{$11.1\times$} \\
+Running Bonferroni ($t \ge z_{1-0.05/2k}$, seq.\ unadj.) & 6 (5.7\%) & 4 (15.4\%) & 2 (2.5\%) & --- & --- \\
+\textbf{Final-$N$ Bonferroni ($N=105$, $t \ge 3.49$)} & \textbf{4 (3.8\%)} & \textbf{2 (7.7\%)} & \textbf{2 (2.5\%)} & \textbf{1 (0.2\%)} & \textbf{$19.0\times$} \\
+\textbf{Online $\alpha$-Spending FWER ($\le 5\%$)} & \textbf{2 (1.9\%)} & \textbf{2 (7.7\%)} & \textbf{0 (0.0\%)} & \textbf{0 (0.0\%)} & --- \\
+All 7 Gates (Legacy Gate 5: gross $t_{\text{OOS}} \ge 1.50$) & 1 (0.95\%)\,$^\star$ & 0 (0.0\%) & 1 (1.3\%)\,$^\star$ & 0 (0.0\%) & --- \\
+\textbf{All 7 Current Gates (Table~\ref{tab:gates}: HAC $t \ge 1.50$)} & \textbf{0 (0.0\%)} & \textbf{0 (0.0\%)} & \textbf{0 (0.0\%)} & \textbf{0 (0.0\%)} & --- \\
+Deployable (7 Gates + HAC $t \ge 1.96$ + DSR $\ge 0.95$) & \textbf{0 (0.0\%)} & 0 (0.0\%) & 0 (0.0\%) & 0 (0.0\%) & --- \\
+\bottomrule
+\end{tabularx}
+\vspace{2pt}
+{\footnotesize $^\star$\texttt{T\#105} cleared only the legacy gross-IC Gate 5 benchmark ($t_{\text{OOS}}=1.94$) and fails current Gate 5 ($t_{\text{HAC}}=0.33$ vs.\ $1.50$), DSR ($0.010$), $1.5\times$ TC ($-0.08$), $\alpha$-spending ($4.69$), and liquid credit ETFs/CDX. Conditional on valid IS history (98 LLM vs.\ 342 Random), naive enrichment is $8.1\times$ signed (21.4\% vs.\ 2.6\%) and $3.8\times$ two-sided (24.5\% vs.\ 6.4\%); pretraining memorization may contribute. Random DSL at $M=500$ Bonferroni ($t \ge 3.89$) has 0/500 survivors.}
+\end{table}
+
+\begin{calloutbox}{Central Empirical Finding: Substantial In-Sample Enrichment, Yet $105 \to 0$ Under Current Gates}
+Frontier LLMs are \emph{not} random searchers: autonomous exploration surfaces signed in-sample $t \ge 2.0$ hits at \textbf{20.0\%} overall ($11.1\times$ the 1.8\% Random-DSL rate, or $8.1\times$ signed / $3.8\times$ two-sided among valid-history specs; parametric memorization may explain part of this enrichment). Yet once Final-$N$ Bonferroni deflation, retrospective 2021--2026 OOS validation, fixed-income transaction costs, and current Gate 5 (HAC $t \ge 1.50$) are applied, \textbf{zero of 105 specifications pass all seven binding gates}.
+\end{calloutbox}
+
+\subsection{Why the Legacy Gross-IC Survivor (\texttt{T\#105}) Fails Current Gates and Deployment}
+
+Table~\ref{tab:submitted} details the four formally submitted specifications plus the two Final-$N$ \texttt{OFR\_FSI\_CREDIT} candidates (\texttt{T\#104}, \texttt{T\#105}) under the hardened engine (2-business-day OFR lag, DV01-neutral \texttt{T10Y2Y}). While \texttt{T\#105} cleared the legacy gross-IC Gate 5 benchmark ($\text{IS } t = 3.90$, $\text{WF } t = 4.66$, $\text{OOS } t = 1.94$, net Sharpe $+0.09$), it \textbf{fails current binding Gate 5 (\texttt{oos\_hac\_t\_above\_1.5})} and fails four independent deployment checks:
+\begin{enumerate}
+  \item \textbf{Weak net-return inference:} Daily-tranched net Sharpe is only $+0.11$ with Newey--West \textbf{HAC $t = 0.33$} (failing current Gate 5 at $1.50$) and \textbf{OOS DSR $= 0.010$} (far below the $\approx 1.7$ net Sharpe required for $\text{DSR} \ge 0.95$ at $N=105$). Even under a pure-noise null across the 4 Final-$N$ Bonferroni candidates, the probability of observing at least one $t_{\text{OOS}} \ge 1.50$ by chance is $\approx 24\%$.
+  \item \textbf{Fails sequential FWER control:} Under online alpha-spending ($\alpha_k = 6\alpha/\pi^2 k^2$, two-sided hurdle \textbf{$t = 4.69$} at $k=105$), \texttt{T\#105} fails in-sample deflation.
+  \item \textbf{Fragile to transaction-cost scaling:} Under $1.5\times$ modeled transaction costs (Figure~\ref{fig:costphase}A), \texttt{T\#105}'s tranched net Sharpe flips negative to \textbf{$-0.08$} (and \textbf{$-0.26$} at $2.0\times$ TC).
+  \item \textbf{Untradable stale-index artifact:} \texttt{BAA10Y} is a Moody's seasoned Baa yield-index spread, not a tradable instrument, and slow-moving index quotes can induce artificial 5-day serial predictability. Re-testing the exact \texttt{T\#105} signal (2d OFR lag, $h=5$) on liquid tradable credit targets fails completely: \texttt{ETF\_IG\_XS\_UST} ($\text{IS } t = 1.46$, $\text{OOS } t = 0.92$, $\text{HAC } t = 0.78$), \texttt{ETF\_HY\_XS\_UST} ($\text{IS } t = 0.44$, $\text{OOS } t = 0.58$), and \texttt{CDX\_IG\_5Y} ($\text{IS } t = 0.05$, $\text{OOS } t = -0.83$).
+\end{enumerate}
+
+\begin{table}[H]
+\centering
+\caption{Hardened retrospective audit of submitted trials (\texttt{T\#9}, \texttt{T\#11}, \texttt{T\#21}, \texttt{T\#68}) and Final-$N$ Bonferroni \texttt{OFR\_FSI\_CREDIT} candidates (\texttt{T\#104}, \texttt{T\#105}) with 2d OFR lag and DV01-neutral \texttt{T10Y2Y}.}
+\label{tab:submitted}
+\scriptsize
+\renewcommand{\arraystretch}{1.18}
+\begin{tabularx}{\textwidth}{@{}llcccccccccc@{}}
+\toprule
+\textbf{Trial} & \textbf{Spec (Feature $\to$ Target, $h$)} & \textbf{IS ($n$, start)} & \textbf{IS $t$} & \textbf{OOS ($n$)} & \textbf{OOS $t$} & \textbf{Gross SR} & \textbf{Net SR} & \textbf{Tr.\ SR} & \textbf{HAC $t$} & \textbf{DSR} & \textbf{Phase Range} \\
+\midrule
+\texttt{T\#9}$^\dagger$ & \texttt{DGS2(chg,60)}$\to$\texttt{DGS2}, 20d & 578 (1976) & 3.92 & 78 & 0.85 & $+0.37$ & $+0.11$ & $+0.27$ & $+0.83$ & 0.105 & $[+0.02,\,+0.84]$ \\
+\texttt{T\#11}$^\ddagger$ & \texttt{DGS2(chg,60)}$\to$\texttt{T10Y2Y}, 20d & 578 (1976) & 3.93 & 78 & 1.22 & $+0.31$ & $-0.19$ & $+0.02$ & $+0.06$ & 0.001 & MTM $+0.05$ \\
+\texttt{T\#21} & \texttt{HY\_FLOW(chgz,20)}$\to$\texttt{BAA10Y}, 20d & 157 (2008) & 3.41 & 78 & $-1.15$ & $-0.04$ & $-0.94$ & $-1.10$ & $-4.78$ & 0.000 & $[-1.56,\,-0.43]$ \\
+\texttt{T\#68} & \texttt{OFR\_CRD(lvlz,250)}$\to$\texttt{BAA10Y}, 20d & 261 (2000) & 2.91 & 78 & $-0.98$ & $+0.04$ & $+0.01$ & $+0.03$ & $+0.08$ & 0.007 & $[-0.26,\,+0.30]$ \\
+\midrule
+\texttt{T\#104} & \texttt{OFR\_CRD(chgz,250)}$\to$\texttt{BAA10Y}, 5d & 1,044 (2000) & 3.85 & 307 & 1.45 & $+0.31$ & $-0.10$ & $-0.01$ & $-0.03$ & 0.003 & --- \\
+\texttt{T\#105}$^\star$ & \texttt{OFR\_CRD(chgz,250)}$\to$\texttt{BAA10Y}, 5d & 1,044 (2000) & 3.90 & 307 & \textbf{1.94} & $+0.57$ & $+0.09$ & $+0.11$ & $+0.33$ & 0.010 & --- \\
+\bottomrule
+\end{tabularx}
+\vspace{2pt}
+{\footnotesize OOS window: \texttt{2021-01-01} to \texttt{2026-12-29}. $^\dagger$Submitted pending human review; never approved for live deployment. $^\ddagger$Scored under DV01-neutral 2s10s carry+roll (\texttt{CR\_DECAY\_2S10S}) and leg-scaled 4\,bp TC. $^\star$Cleared legacy gross-IC Gate 5 benchmark only; fails current binding Gate 5 (HAC $t=0.33$ vs.\ $1.50$), DSR, $1.5\times$ TC, $\alpha$-spending, and tradable credit ETFs/CDX.}
+\end{table}
+
+\subsection{Transaction-Cost Sensitivity, Calendar Phase Dispersion, and OOS Power}
+
+Figure~\ref{fig:costphase} illustrates both the stark liquidity divergence between rates and cash credit under transaction-cost scaling and the calendar phase sensitivity of non-overlapping subsampling under the hardened engine. Under $0\times \to 1.0\times \to 1.5\times \to 2.0\times$ TC scaling, liquid Treasury trades (\texttt{T\#9} 2Y UST: $+0.32 \to +0.27 \to +0.24 \to +0.22$; \texttt{T\#17} \texttt{DFF}$\to$\texttt{2s10s}: $+0.20 \to +0.18 \to +0.17 \to +0.16$; \texttt{T\#11} \texttt{DGS2}$\to$\texttt{2s10s}: $+0.07 \to +0.02 \to 0.00 \to -0.03$) exhibit flat cost slopes ($-0.04$ to $-0.10$ Sharpe from $0\times$ to $2\times$ TC), whereas cash credit spread strategies collapse sharply (\texttt{T\#105}: $+0.50 \to +0.11 \to -0.08 \to -0.26$; \texttt{T\#68}: $+0.27 \to +0.03 \to -0.09 \to -0.20$; \texttt{T\#21}: $-0.19 \to -1.10 \to -1.54 \to -1.94$). Varying credit default-drag multipliers ($1.5\times$) has minimal incremental impact on balanced long/short strategies relative to bid--ask turnover costs. Note also that gross-to-net differences combine both carry/financing and transaction costs.
+
+Across all $h=20$ calendar offsets of \texttt{iloc[::20]} (Figure~\ref{fig:costphase}B), single-phase OOS net Sharpe spans $\Delta = 0.82$ on \texttt{T\#9} ($[+0.02, +0.84]$), $\Delta = 0.40$ on \texttt{T\#17} ($[-0.05, +0.36]$), $\Delta = 0.53$ crossing zero on \texttt{T\#11} ($[-0.23, +0.30]$), $\Delta = 0.55$ crossing zero on \texttt{T\#68} ($[-0.26, +0.30]$), and $\Delta = 1.13$ on \texttt{T\#21} ($[-1.56, -0.43]$).
+
+\paragraph{Finite-Sample OOS Power Caveat.} Importantly, OOS attrition alone does not prove every rejected in-sample candidate is pure noise. Analytically, a genuine signal with true IS $t = 4.0$ over 44 years ($n_{\text{IS}} = 578, h=20$) has a non-centrality parameter of only $\lambda = 4.0\sqrt{78/578} = 1.47$ over a 6-year fixed OOS window ($n_{\text{OOS}} = 78$), yielding just \textbf{48.8\% statistical power} to clear $t_{\text{OOS}} \ge 1.50$ (and 41.5\% at true IS $t=3.5$). Over 20y IS / 6y OOS at $h=5$ ($n_{\text{OOS}} = 307$), power rises to \textbf{74.8\%} at true IS $t=4.0$. Strict OOS gates therefore deliberately accept elevated Type II error to suppress Type I false discoveries.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig3_cost_and_phase.pdf}
+  \caption{\textbf{A:} Daily-tranched OOS net Sharpe sensitivity across $0.0\times$, $1.0\times$ (base VIX-scaled), $1.5\times$, and $2.0\times$ transaction costs for key rates and credit trials. \textbf{B:} Distribution of non-overlapping OOS net Sharpe across all $h=20$ starting calendar offsets versus the daily-tranched cohort mean (crimson diamond).}
+  \label{fig:costphase}
+\end{figure}
+
+\subsection{Operational Telemetry (Distinct from Research Alpha)}
+
+Across 8 production runs (4 Claude runs: 68--250\,s, 15k--540k input tokens; 3 Gemini 3.1 Pro 5-agent pod runs: 782--1,028\,s, 809k--859k input tokens; plus 1 re-evaluation run), \texttt{agency\_report()} logs \textbf{288 autonomous tool choices}, \textbf{110 in-sample explorations}, \textbf{26 memory/KG reads}, \textbf{7 Thompson allocator calls}, \textbf{2 post-rejection revisions}, \textbf{2/2 (100\%) autonomous error recoveries}, and \textbf{0 refusals}. We emphasize that clean operational execution and tool-error recovery validate \emph{system reliability}, not investment alpha.
+
+% ==============================================================================
+% SECTION 9: TRADABLE MULTI-SIGNAL PORTFOLIO LAYER & 50-YEAR REGIME ANALYSIS
+% ==============================================================================
+\section{Exploratory Multi-Signal Portfolio Extension and Dynamic FINRA TRACE Credit Studies}
+\label{sec:portfolio}
+
+Sections 1--8 establish our primary finding: \textbf{0 of 105 standalone autonomous rules} pass all seven current binding promotion gates. Here we document an \emph{exploratory system extension}---combining multi-sleeve ERC risk parity with daily FINRA TRACE credit-curve and refinancing analytics---explicitly frozen for prospective forward tracking rather than presented as certified out-of-sample alpha, because sleeve curation and duration-matched hedges were designed in 2026 after 2021--2026 data were observable.
+
+\subsection{Microstructure Split and Duration-Matched Credit ETF Design}
+
+Stratifying the \textbf{21 long-history IS $t \ge 2.0$ candidates} (selected strictly in-sample on 1976--2020) by instrument liquidity under reconciled DV01-neutral carry+roll and leg-scaled TC reveals a microstructure divergence:
+\begin{itemize}
+  \item \textbf{Liquid Treasury Rates \& 2s10s Curve ($n=4$: \texttt{T\#9}, \texttt{T\#11}, \texttt{T\#17}, \texttt{T\#90}):} 4 of 4 remain positive on daily-tranched net Sharpe OOS (2021--2026), averaging $+0.13$ daily-tranched net Sharpe ($+0.41$ mean HAC $t$); IS inv-vol weighted, they print $+0.37$ IS / $+0.17$ OOS MTM Sharpe (HAC $+0.44$).
+  \item \textbf{Illiquid Cash Corporate Credit Indices ($n=17$: \texttt{BAA10Y}, \texttt{AAA10Y}):} Only 47.1\% remain positive OOS, averaging $-0.15$ OOS net Sharpe ($-0.69$ mean HAC $t$) under 18--60\,bp VIX-scaled costs.
+\end{itemize}
+Scoring \texttt{T10Y2Y} with DV01-neutral carry+roll (\texttt{CR\_DECAY\_2S10S}), zeroed multi-leg parallel convexity, and leg-scaled TC yields $+0.05$ OOS MTM Sharpe on standalone \texttt{T\#11} (Table~\ref{tab:submitted}). Analytically duration-matched credit ETF hedges (zero OLS fitting: \texttt{HYG}$-0.29\cdot\text{IEF}-0.71\cdot\text{SHY}$, \texttt{LQD}$-0.90\cdot\text{IEF}-0.10\cdot\text{TLT}$, $1.59\cdot\text{SJNK\_XS}-\text{HYG\_XS}$, $2.03\cdot\text{VCIT\_XS}-\text{VCLT\_XS}$, $\text{ANGL}-\text{HYG}-0.30(\text{IEF}-\text{SHY})$, and \texttt{BKLN}$-$\texttt{DFF}) expand the live tradable universe to 21 liquid instruments.
+
+\subsection{Exploratory Expanding-Window ERC Portfolio (Frozen Below Deployable Threshold)}
+
+\texttt{agentos/portfolio.py} constructs an expanding-window ERC composite over exact 1-day MTM returns, separating IS walk-forward tactical sleeves (note \texttt{T\#9} enters via IS HAC $t=2.27$, not OOS Gate 5 where its OOS HAC is $0.82$) from structural carry premia. Perturbing post-cutoff data across three rolling cutoffs (\texttt{2019-01-01}, \texttt{2021-01-01}, \texttt{2023-01-01}) yields exact \textbf{0.0 float-bit drift} on pre-cutoff signals and returns---a code-level leakage check, not proof against human hindsight. Leading with \textbf{50\,bp/yr short-ETF borrow fees in the base case}, the 7-sleeve book prints \textbf{$+0.55$ OOS Sharpe} (HAC $t=+1.39$, Probabilistic Sharpe Ratio $\text{PSR}=0.911$, full-universe $\text{DSR}_{168}=0.098$ across $N=168$ total screened candidates; gross of borrow: $+0.69$ SR, HAC $+1.72$, $\text{PSR}=0.952$, $\text{DSR}_{168}=0.169$). \textbf{By our Section~\ref{sec:empirical} deployable bar (HAC $t \ge 1.96$ and DSR $\ge 0.95$), this exploratory portfolio does not qualify as statistically validated}; its rules are frozen as of \texttt{2026-12-31} (baseline commit \texttt{a6ef33b}; \texttt{signal\_ledger} currently holds 2 \texttt{T\#9} abstaining entries). Common-window IS (\texttt{2012-07-05}--\texttt{2020-12-30}, all 7 sleeves active) prints $+0.62$ SR (HAC $+1.73$) vs.\ $+0.78$ over full 1976--2020. OOS credit beta to \texttt{ETF\_HY\_XS\_UST} is consistent with low daily co-movement ($\beta = 0.029$, $\rho = +0.074$), rising to moderate positive credit exposure at weekly frequency ($\beta = 0.164$, $\rho = +0.390$, $n = 314$ weeks), reflecting net long high-yield and leveraged-loan carry.
+
+\begin{table}[H]
+\centering
+\caption{Exploratory expanding-window 7-sleeve ERC performance (leading with 50\,bp/yr short-ETF borrow fees in the base case), common-window IS, execution-delay check, and full-universe $\text{DSR}_{168}$ ($N=168$).}
+\label{tab:portfolio}
+\scriptsize
+\renewcommand{\arraystretch}{1.18}
+\begin{tabularx}{\textwidth}{@{}lccccccc@{}}
+\toprule
+\textbf{Portfolio / Stress Scenario} & \textbf{Sleeves} & \textbf{IS SR (Com./Full)} & \textbf{OOS SR (6y)} & \textbf{OOS HAC $t$} & \textbf{PSR / $\text{DSR}_{168}$} & \textbf{OOS Ret / Vol} & \textbf{OOS MDD} \\
+\midrule
+\textbf{7-Sleeve ERC Base ($1.0\times$ TC + 50\,bp/yr Borrow)}$^\star$ & 7 & $+0.62 / +0.78$ & \textbf{$+0.55$} & $+1.39$ & $0.911 / 0.098$ & $+1.43\%$ / $2.57\%$ & \textbf{$-382$\,bp} \\
+Reference: Gross of Short-ETF Borrow (0\,bp) & 7 & $+0.66 / +0.80$ & $+0.69$ & $+1.72$ & $0.952 / 0.169$ & $+1.77\%$ / $2.57\%$ & $-381$\,bp \\
+Adversarial: $+1$ Extra BDay Delay ($t+2$) + 50\,bp Borrow & 7 & --- & $+0.54$ & $+1.35$ & $0.906 / 0.092$ & $+1.39\%$ / $2.57\%$ & $-392$\,bp \\
+Adversarial: $1.5\times$ TC + 50\,bp/yr Borrow & 7 & --- & $+0.53$ & $+1.33$ & $0.901 / 0.088$ & $+1.36\%$ / $2.57\%$ & $-383$\,bp \\
+Adversarial: $2.0\times$ TC + 50\,bp/yr Borrow & 7 & --- & $+0.51$ & $+1.26$ & $0.891 / 0.078$ & $+1.30\%$ / $2.57\%$ & $-385$\,bp \\
+Adversarial: $1.0\times$ TC + 75\,bp/yr Borrow & 7 & --- & $+0.49$ & $+1.22$ & $0.882 / 0.072$ & $+1.25\%$ / $2.57\%$ & $-382$\,bp \\
+Tactical Rates/Curve Only (no structural carry/ETF) & 3 & --- / $+0.63$ & $+0.25$ & $+0.68$ & $0.73 / 0.01$ & $+0.57\%$ / $2.28\%$ & $-357$\,bp \\
+Legacy Gross-IC Solo Survivor (\texttt{T\#105}, \texttt{BAA10Y}) & 1 & --- / $+0.38$ & $+0.11$ & $+0.27$ & $0.61 / 0.010$ & $-0.28$ SR at $2\times$ TC & --- \\
+\bottomrule
+\end{tabularx}
+\vspace{2pt}
+{\footnotesize $^\star$Base case deducts 50\,bp/yr short-ETF borrow from all 3 short-ETF sleeves (36.8\% ERC weight: short \texttt{HYG}/\texttt{VCLT}). Common IS window: \texttt{2012-07-05}--\texttt{2020-12-30} (HAC $+1.73$). OOS HY beta vs.\ \texttt{ETF\_HY\_XS\_UST}: $\beta=0.029$ ($\rho=+0.074$) daily, $\beta=0.164$ ($\rho=+0.390$, $n=314$) weekly. PSR is unadjusted ($N=1$); $\text{DSR}_{168}$ adjusts for all $N=168$ screened candidates (105 legacy trials + 63 tradable sleeves). Frozen \texttt{2026-12-31} (baseline \texttt{a6ef33b}).}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig5_portfolio_and_regimes.pdf}
+  \caption{\textbf{A:} Exact daily MTM OOS cumulative net return (2021--2026) comparing 7-Sleeve ERC Base ($1\times$ TC + 50\,bp borrow: $+0.55$ SR), Gross of Borrow ($+0.69$), $+1$d Delay + 50\,bp Borrow ($+0.54$), $2\times$ TC + 50\,bp Borrow ($+0.51$), and Tactical Rates/Curve Only ($+0.25$). \textbf{B:} PIT macro regime attribution (50\,bp borrow base): volatility regimes span \textbf{1990--2026} (37y; pre-1990 tagged \texttt{unknown}) while curve regimes span \textbf{1976--2026} (50y).}
+  \label{fig:portfolio}
+\end{figure}
+
+\subsection{PIT Macro Regime Attribution and Distressed-Gated Live Credit Sleeve}
+
+\texttt{research.detect\_regimes()} classifies curve regimes over 1976--2026 (50y) and volatility regimes over 1990--2026 (37y, since \texttt{VIXCLS} starts Jan 1990; pre-1990 days are classified \texttt{unknown}). Under the 50\,bp borrow base (Figure~\ref{fig:portfolio}B), the exploratory ERC book stays positive across all three OOS volatility states (calm $+0.22$, elevated $+1.00$, crisis $+0.82$) and both steep ($+1.03$) and inverted ($+0.87$) curves (flat $-0.20$), with live net key-rate DV01 netting opposing legs (\texttt{1Y $+27.7\%$}, \texttt{2Y $-21.7\%$}, \texttt{3Y $-27.7\%$}, \texttt{5Y $-27.7\%$}, \texttt{10Y $+43.7\%$}).
+
+\subsection{Preliminary Credit Desk Prototype: Dynamic FINRA TRACE Curves and TMT Refinancing Study}
+
+\texttt{agentos/trace\_pricing.py} ingests \textbf{91,028 end-of-day FINRA TRACE corporate bond closes} via SandBase (\textbf{89,255 daily matched-maturity G-spreads} across 83 CUSIPs, \texttt{2021-01-04}--\texttt{2026-12-30}, including matured 2022--2026 bonds, plus 6 FINRA bond-detail verifications) alongside \textbf{546,722 SEC N-PORT rows}. All findings below are explicitly \emph{preliminary exploratory diagnostics}:
+\begin{enumerate}
+  \item \textbf{Preliminary Dynamically Tenor-Rolled FINRA TRACE Curve Prototype (High Cost Sensitivity; Fails Deployable DSR):} Rolling front ($[0.75, 4.0]\text{y}$) vs.\ back ($[4.5, 10.0]\text{y}$, gap $\ge 1.5\text{y}$) bonds monthly across five HY ladders (33 CUSIPs across \texttt{CHTR}, \texttt{SIRI}, \texttt{IRM}, \texttt{OUT}, and LME \texttt{LUMN}; 1,366d, 28 rolls) mitigates bond tenor drift, but carries five material caveats: (a) \emph{Issuer survivorship remains:} this 5-issuer sample is not drawn from the complete November-2020 N-PORT HY universe and includes no Chapter 11 bankrupt issuer; (b) \emph{Early calls \& new issues (\texttt{SIRI} audit):} after \texttt{SIRI}'s 2022 note (\texttt{82967NAY4}) was called in Aug 2021, the strategy sat in cash for 12 months (\texttt{2021-09}--\texttt{2022-08}) until its Aug-2021-issued 2026 note (\texttt{82967NBL1}) entered $\le 4.0\text{y}$ in Sept 2022 (zero redeemed/stale bonds; 2--3 post-2020 new issues enter PIT across \texttt{CHTR}, \texttt{SIRI}, \texttt{OUT}); (c) \emph{Bid--ask bounce \& horizon checks:} daily returns exhibit lag-1 $\text{AC}(1)=-0.323$, lifting $\text{HAC}(L=5) = +2.90$ above simple daily $t = +1.88$ ($p=0.060$), while weekly ($\text{SR}=+1.17, t=+2.82, n=304$) and monthly ($\text{SR}=+1.58, t=+3.84, n=71$) returns at 40\,bp TC remain positive; (d) \emph{Severe HY cash cost sensitivity \& DSR failure:} at 40\,bp dealer roll TC the PIT-gated basket yields $+2.07\%$/yr ($+0.81$ daily SR, $\text{DSR}_{168}=0.205$; $+0.61$ SR / $\text{DSR}_{168}=0.100$ with 50\,bp borrow; unfiltered incl.\ LME \texttt{LUMN}: $+0.78$ SR, $-325$\,bp MDD), but applying our Section 6.3 institutional HY cash round-trip cost of \textbf{149\,bp} ($45\text{ spread bp}\times 3.32\text{y}$) collapses net return to \textbf{$+0.63\%$/yr ($+0.23$ daily SR, HAC $+0.79$, weekly SR $+0.31$, $\text{DSR}_{168}=0.015$)} and \textbf{$+0.13\%$/yr ($+0.05$ SR, $\text{DSR}_{168}=0.005$)} with 50\,bp borrow (Figure~\ref{fig:creditdesk}C, Table~\ref{tab:creditdesk}A).
+  \item \textbf{TMT Refinancing Event Studies (Non-Significant Across Overlapping Panels):} On $n=103$ daily FINRA TRACE TMT 8-K refinancings (83-CUSIP panel; Figure~\ref{fig:creditdesk}B), Positive-FCF Leveraged TMT ($n=54$) shows $+15.7$\,bp pre-20d widening and $-23.5$\,bp $+60\text{d}$ G-spread tightening (53.7\% tightened $= 29/54$) vs.\ $+1.2$\,bp for Negative-FCF TMT ($n=16$)---a $-24.7$\,bp contrast that is \emph{not statistically significant} (Welch $t=-1.14, p=0.259$, MW $p=0.450$). Overlapping N-PORT ($n=97, p=0.427$) and 8-K equity ($n=118, p=0.207$) panels are likewise non-significant.
+  \item \textbf{Provisional Single-Name Curves \& Unified Trade Memos:} Across 1,284 performing pari-passu curves (computed with exact front-leg roll-down cancellation normalized per \$1 gross notional), \texttt{recommendations.py} applies a provisional static-pair TRACE diagnostic (blocking \texttt{POST} 5s7s $-1.47$ SR) and queues 10 deduplicated \texttt{pending\_approval} exploratory memos surfaced directly in the Web UI Overview tab (Table~\ref{tab:creditdesk}B; \texttt{SVC} lacks TRACE history).
+\end{enumerate}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig6_credit_desk_and_tmt.pdf}
+  \caption{Exploratory credit-desk diagnostics on end-of-day FINRA TRACE (91,028 closes, 2021--2026). \textbf{A:} Exploratory 7-sleeve ERC IS vs.\ OOS Sharpe \textbf{net of 50\,bp/yr short-ETF borrow} on short credit ETF sleeves (*\texttt{SJNK-HYG} $+0.59$, \texttt{VCIT-VCLT} $+0.23$, \texttt{ANGL-HYG} $-0.11$; composite $+0.55$ SR). \textbf{B:} Daily TRACE TMT refinancing G-spread changes ($n=103$; $-24.7$\,bp contrast, Welch $p=0.259$, n.s.). \textbf{C:} Preliminary 5-issuer dynamic TRACE TC \& borrow stress comparing daily ($\text{AC}_1=-0.323$) and weekly ($n=304$) net Sharpe plus $\text{DSR}_{168}$ from 40\,bp TC ($+0.81$ / $+1.17$) down to Section 6.3 149\,bp HY TC ($+0.23$ / $+0.31$) and $+50$\,bp borrow ($+0.05$ / $+0.06$, $\text{DSR}=0.005$).}
+  \label{fig:creditdesk}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\caption{Preliminary credit-desk TRACE diagnostics and exploratory queued memos: (A) Dynamic tenor-rolled FINRA TRACE TC/borrow stress vs.\ non-significant TMT refinancing event studies; (B) Deduplicated RBAC-gated exploratory PM Trade Memos (borrow-adjusted ETF Sharpes; provisional \texttt{POST} filter).}
+\label{tab:creditdesk}
+\scriptsize
+\renewcommand{\arraystretch}{1.18}
+\begin{tabularx}{\textwidth}{@{}llcccc@{}}
+\toprule
+\textbf{A. Preliminary FINRA TRACE Credit Studies} & \textbf{Scope / Cost Assumption} & \textbf{Ann.\ Ret / Daily SR} & \textbf{Weekly SR ($n=304$)} & \textbf{Simple $t$ / HAC(5)} & \textbf{$\text{DSR}_{168}$ / MDD} \\
+\midrule
+Dynamic TRACE Basket (40\,bp TC, 0\,bp bor.) & 5 HY ladders (PIT-gated), 28 rolls, 1,366d & $+2.07\%$ / $+0.81$ & $+1.17$ ($t=+2.82$) & $+1.88$ / $+2.90$ & $0.205$ / $-180$\,bp \\
+Dynamic TRACE Basket (40\,bp TC + 50\,bp bor.) & 5 HY ladders (PIT-gated), $+50$\,bp/yr borrow & $+1.57\%$ / $+0.61$ & $+0.88$ ($t=+2.14$) & $+1.43$ / $+2.20$ & $0.100$ / $-204$\,bp \\
+\textbf{Dynamic TRACE Basket (149\,bp \S6.3 HY TC)} & 5 HY ladders at \S6.3 149\,bp cash round-trip & $+0.63\%$ / $+0.23$ & $+0.31$ ($t=+0.75$) & $+0.54$ / $+0.79$ & $0.015$ / $-323$\,bp \\
+Dynamic TRACE Basket (149\,bp TC + 50\,bp bor.) & \S6.3 149\,bp HY TC + 50\,bp/yr short borrow & $+0.13\%$ / $+0.05$ & $+0.06$ ($t=+0.15$) & $+0.11$ / $+0.16$ & $0.005$ / $-361$\,bp \\
+FINRA TRACE TMT Refi G-Spread (n.s.) & $+60\text{d}$ Pos-FCF ($n=54$) vs.\ Neg-FCF ($16$) & $-23.5$ vs.\ $+1.2$\,bp & $-24.7$\,bp (n.s.) & Welch $-1.14$ & $p=0.259$ (MW $0.450$) \\
+SEC N-PORT / 8-K TMT Refi (overlapping, n.s.) & $+1\text{q}$ ($n=97$) / $+60\text{d}$ Eq.\ ($n=118$) & $+0.85$\,pts / $+7.86\%$ & Shared issuers & $+0.81 / +1.28$ & $p=0.427 / 0.207$ \\
+\bottomrule
+\end{tabularx}
+\vspace{4pt}
+\begin{tabularx}{\textwidth}{@{}llccc@{}}
+\toprule
+\textbf{B. Queued PM Memo Archetype} & \textbf{Representative Trade / Legs} & \textbf{Borrow-Adj.\ Metric} & \textbf{Risk / FINRA Detail} & \textbf{Status} \\
+\midrule
+\texttt{MACRO\_RATES\_BOX\_ERC} (1) & 7-Sleeve Net-DV01 Rebalance (\texttt{1Y +28\%, 2Y -22\%, 5Y -28\%, 10Y +44\%}) & $+0.55$ SR (50\,bp bor.) & $\beta_{\text{HY}}=0.029\text{d}/0.164\text{w}$ & Exploratory / Frozen \\
+\texttt{CREDIT\_ETF\_CURVE} (4) & $1.59\cdot\text{SJNK\_XS}-\text{HYG\_XS}$; $2.03\cdot\text{VCIT\_XS}-\text{VCLT\_XS}$; $\text{BKLN}-\text{DFF}$; $\text{ANGL}-\text{HYG}$ & $+0.59/+0.23/+0.42/-0.11$ & 50\,bp borrow on shorts & Exploratory / Frozen \\
+\texttt{SINGLE\_NAME\_CURVE} (3) & \texttt{HPP} 1s3s (\texttt{B+/B2}); \texttt{LGIH} 2s5s (\texttt{B/B2}); \texttt{SVC} 1s3s (no TRACE hist.) & $+102$--$165$\,bp/yr gross & \texttt{LOW}; static filter$^\star$ & Exploratory / Provisional \\
+\texttt{TMT\_REFI\_RV\_PAIR} (2) & Long \texttt{DLX} (\texttt{B-/B3}, $+40.6$\,bp) \& \texttt{CXT} (\texttt{BB/Ba2}, $+38.1$\,bp) vs.\ \texttt{LUMN}/HYG & $+38$--$41$\,bp cheap & \texttt{LOW/MOD} vs \texttt{HIGH} & Prospective / Unbacktested \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ==============================================================================
+% SECTION 10: REPRODUCIBILITY & LIMITATIONS
+% ==============================================================================
+\section{Reproducibility, Free-Data vs.\ Institutional-Feed Boundary, and Limitations}
+
+\paragraph{Reproducibility Specification \& Freeze Reference.} All deterministic empirical results in this paper were generated from the \texttt{fi-agentos} repository (frozen working-paper ruleset date \texttt{2026-12-31}; baseline commit \texttt{a6ef33b}; \texttt{signal\_ledger} currently holds 2 \texttt{T\#9} abstaining entries) on Python 3.11 (\texttt{pandas}, \texttt{numpy}, \texttt{scipy}, \texttt{fastapi}, \texttt{sqlalchemy}, \texttt{pytest}), evaluating \texttt{data/agentos.db} (300 series, 621,768 observations, \texttt{1954-07-01} to \texttt{2026-12-30}, 91,028 end-of-day FINRA TRACE corporate bond closes across 83 CUSIPs \texttt{2021-01-04}--\texttt{2026-12-30}, 546,722 SEC N-PORT rows across 76 month-ends \texttt{2020-11-30}--\texttt{2026-10-31}, 96 PIT XBRL CIKs, and 370 TMT 8-K filings) and local offline snapshots under \texttt{data/snapshots/}. Deterministic verification runs offline at zero cost via \texttt{python3 -m pytest -q} (\textbf{67/67 passing}, including rolling-cutoff code perturbation checks), \texttt{python3 -m agentos portfolio}, \texttt{python3 -m agentos credit-desk}, \texttt{python3 -m agentos recommendations --sync}, and the interactive Web UI (\texttt{python3 -m agentos serve}).
+
+\paragraph{Public-Data Ceiling vs.\ Proprietary Desk Feeds.} A central finding of this paper is that while the governed architecture and recommendation workflow are sound, realized empirical power on strictly public/free-tier feeds is structurally bounded: FRED caps public ICE BofA OAS history at three years; public ETF closes omit intraday dealer runs, axe inventories, and live repo/borrow quotes; free-tier TRACE sampling covers 83 CUSIPs rather than the full corporate universe; and unadjusted SEC XBRL GAAP filings omit Street Adjusted EBITDA and covenant-package terms. Replacing these public adapters with licensed institutional feeds---FINRA TRACE BTDS/144A-BTDS, ICE/BVAL pricing, live dealer axes, Covenant Review/CreditSights fundamentals, and prime-brokerage borrow rates---requires zero changes to the statistical gates, two-pass barrier, or RBAC governance kernel.
+
+\paragraph{Generative AI Disclosure.} In accordance with arXiv authorship transparency norms, the author discloses substantial use of frontier generative AI assistants (Anthropic Claude and Google Gemini models) during software engineering, manuscript drafting, figure generation, and pre-submission technical critique. All quantitative outputs, database queries, statistical tests, and the 67-test verification suite were executed and verified deterministically against real historical data by the author, who retains full responsibility for the paper's contents and claims.
+
+\paragraph{Limitations.} Six explicit boundaries govern institutional interpretation:
+\begin{enumerate}
+  \item \textbf{Retrospective Split, Catalog Selection \& Pretraining Memorization:} Both the 105-trial re-scoring and the 2021--2026 ERC walk-forward evaluation are \emph{retrospective chronological validations} on data prior to LLM knowledge cutoffs \citep{lopezlira2025memorization}. While ERC weights and eligibility pass rolling-cutoff code perturbation checks, the 6-sleeve structural credit ETF catalog and hedges were curated in 2026; true post-cutoff evidence awaits accumulation in \texttt{signal\_ledger} (currently 2 abstaining entries).
+  \item \textbf{Data Provenance \& Redistribution Rights:} Cash OAS backtests rely on modeled duration/convexity, default drag, and VIX-scaled costs; FRED restricts public ICE BofA OAS series to a trailing 3-year window (\texttt{2023-12-26} onward). End-of-day corporate bond TRACE closes in Section 9.4 were obtained via the third-party SandBase API for local research and cannot be redistributed under FINRA/vendor terms; firm-wide execution requires direct FINRA TRACE BTDS/144A-BTDS and ICE/BVAL licensing.
+  \item \textbf{Cross-Sectional Coverage, GAAP One-Offs \& Selection Bias:} Daily CUSIP spreads accumulate forward from deployment; BSM exact solves skew toward US-GAAP corporates (28.6\% HY vs.\ 9.1\% HY in proxy fallback); unadjusted SEC XBRL GAAP EBITDA reflects non-recurring divestiture gains and non-cash impairments (Table~\ref{tab:merton_vt}); and foreign IFRS filers fail closed to \texttt{UNKNOWN} until 20-F/IFRS XBRL parsers are added.
+  \item \textbf{Entity Hierarchy \& 8-K Survivorship:} Fixed 8-K panels carry survivorship bias, and CUSIP6-to-parent-CIK mapping lacks a full LEI/OpCo--HoldCo/guarantor hierarchy required for structural subordination analysis.
+  \item \textbf{Software Controls $\neq$ Formal MRM Validation:} Automated software tests (67/67) and tamper-evident DB hash chains (281 chained rows, 204 pre-chain legacy rows) are engineering controls, not independent model validation or SR 26-2 supervisory certification. Real-world short credit ETF borrow fees are built into the Table~\ref{tab:portfolio} base case ($+0.55$ OOS SR at 50\,bp/yr, $+0.49$ at 75\,bp/yr), and single-name curves require verifying bond seniority (1L vs.\ senior unsecured) and intraday TRACE liquidity prior to execution.
+  \item \textbf{Enterprise VPC Path:} Firm-VPC production deployment adds corporate OIDC/SAML SSO, external WORM object storage (AWS S3 Object Lock) protecting against privileged DBAs, and OpenTelemetry tracing.
+\end{enumerate}
+
+% ==============================================================================
+% SECTION 11: CONCLUSION
+% ==============================================================================
+\section{Conclusion}
+
+Deploying autonomous AI agents onto an institutional fixed-income and credit desk requires treating statistical discipline, bond-market microstructure, and governance boundaries as \emph{hard architectural primitives}. By confining LLM search to a declarative JSON DSL over 21 liquid tradable instruments, enforcing two-pass direct-disclosure isolation ($\le 1$ bit per submission), modeling dynamic par-bond duration/convexity, DV01-neutral curve/box carry+roll, leg-scaled VIX-stressed costs, short-ETF borrow fees, and modified-duration-matched credit ETF hedges, verifying code-level leakage freedom across rolling cutoffs, and wrapping every action in tamper-evident SHA-256 hash-chained logging with RBAC human PM sign-off, \texttt{fi-agentos} demonstrates how to govern autonomous research under enterprise principles informed by SR 11-7 and SR 26-2.
+
+Our empirical evaluation across 105 real LLM-explored specifications---benchmarked against 500 random valid DSL controls---delivers a disciplined primary result: frontier LLMs generate signed in-sample $t \ge 2.0$ hits at $8.1\times$ the valid-history random null rate (\textbf{21.4\% vs.\ 2.6\%}; 20.0\% vs.\ 1.8\% unconditional), yet \textbf{zero of 105 standalone rules clear all seven current binding promotion gates} (requiring net-of-cost daily-tranched HAC $t \ge 1.50$), and cash corporate credit index turnover collapses under bid--ask friction ($-0.15$ mean OOS Sharpe). In our exploratory Section~\ref{sec:portfolio} extension frozen on \texttt{2026-12-31} for prospective forward tracking, an expanding-window 7-sleeve ERC book delivers $+0.55$ OOS Sharpe net of 50\,bp/yr short-ETF borrow fees (HAC $t=1.39$, $\text{PSR}=0.911$, full-universe $\text{DSR}_{168}=0.098$; daily $\beta_{\text{HY}}=0.029$, weekly $\beta_{\text{HY}}=0.164$)---below our own deployable threshold---while preliminary FINRA TRACE single-name diagnostics show that apparent steepener returns ($+0.81$ daily SR at 40\,bp roll TC) erode sharply under institutional HY cash round-trip costs ($+0.23$ SR at 149\,bp TC, $+0.05$ SR with borrow) and TMT refinancing G-spread contrasts remain statistically non-significant ($p=0.259$). Taken together, these results show that the governed agentic architecture is sound and capable of generating structured, risk-budgeted trade recommendations, while transparently demonstrating how public/free-tier data bounds realized statistical power relative to licensed institutional credit feeds.
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\end{document}

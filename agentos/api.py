@@ -291,7 +291,62 @@ def kg(center: str | None = None, limit: int = 400, as_of: str = "9999"):
 @app.get("/api/signals")
 def signals():
     f = R.Frame(store)
-    return {"signals": live_signals(store, f), "market": market_snapshot(f), "theme_pressure_14d": theme_pressure(store, 14)}
+    return {"signals": live_signals(store, f), "market": market_snapshot(f),
+            "theme_pressure_14d": theme_pressure(store, 14), "regime": R.regime_summary(f)}
+
+
+@app.get("/api/regimes")
+def regimes():
+    return R.regime_summary(R.Frame(store))
+
+
+@app.get("/api/portfolio")
+def portfolio(include_catalog: bool = True, regime_throttle: bool = False, target_vol_bp: float = 400.0):
+    from .portfolio import portfolio_report
+    return portfolio_report(
+        store, R.Frame(store),
+        include_catalog=include_catalog,
+        regime_throttle=regime_throttle,
+        target_vol_bp=max(100.0, min(target_vol_bp, 1200.0)),
+    )
+
+
+@app.get("/api/credit-desk")
+def credit_desk(sector: str | None = None, limit: int = 30):
+    from . import credit_desk as CD, trace_pricing as TP
+    return {
+        "single_name_curves": CD.single_name_credit_curves(store, sector=sector, limit=max(5, min(limit, 100))),
+        "tmt_refi_rv": CD.tmt_refi_rv_screen(store),
+        "tmt_refi_event_study": CD.tmt_refi_event_study(store),
+        "nport_bond_refi_study": CD.nport_bond_refi_event_study(store),
+        "trace_tmt_refi_study": TP.trace_tmt_refi_event_study(store),
+    }
+
+
+@app.get("/api/trace-studies")
+def trace_studies():
+    from . import trace_pricing as TP
+    return {
+        "trace_tmt_refi_study": TP.trace_tmt_refi_event_study(store),
+        "trace_dynamic_tenor_rolled_curves": TP.trace_dynamic_tenor_rolled_curve_backtest(store),
+        "trace_curve_backtest_fixed_ref": TP.trace_single_name_curve_backtest(store, TP.default_curve_pairs(store)),
+    }
+
+
+@app.get("/api/recommendations")
+def recommendations(max_curves: int = 3, max_tmt: int = 2):
+    from .recommendations import generate_desk_recommendations
+    return generate_desk_recommendations(store, R.Frame(store), max_curves=max(1, min(max_curves, 10)),
+                                         max_tmt=max(1, min(max_tmt, 10)))
+
+
+@app.post("/api/recommendations/sync")
+def sync_recommendations(request: Request):
+    from .recommendations import sync_desk_trade_memos
+    actor = _resolve_actor(request, "desk_engine")
+    res = sync_desk_trade_memos(store, R.Frame(store), run_id=f"sync:{actor}")
+    store.audit("human", actor, "sync_recommendations", {"memos_queued": res["memos_queued"], "superseded": res["superseded_duplicates"]})
+    return res
 
 
 @app.get("/api/credit/{section}")
@@ -306,6 +361,171 @@ def credit(section: str, fund: str | None = None, query: str | None = None):
 @app.get("/api/series/{sid}")
 def series(sid: str, start: str = "2015-01-01"):
     return store.q("SELECT date, value FROM series WHERE sid=? AND date>=? ORDER BY date", (sid, start))
+
+
+@app.get("/api/spreads-analytics")
+def spreads_analytics():
+    """Monthly credit spreads by rating + HY overall, interactive spread time series, and model/LLM mispriced spreads."""
+    import pandas as pd
+    from . import cross_sectional as CS
+
+    # 1. Monthly spread levels (bp) and MoM changes by rating tier + HY overall
+    RATING_SPECS = [
+        ("BAMLH0A0HYM2", "HY Overall", 100.0),
+        ("BAMLH0A1HYBB", "BB (HY)", 100.0),
+        ("BAMLH0A2HYB", "Single-B", 100.0),
+        ("BAMLH0A3HYC", "CCC & Lower", 100.0),
+        ("BAMLC0A0CM", "IG Overall", 100.0),
+        ("BAMLC0A4CBBB", "BBB (IG)", 100.0),
+        ("BAMLC0A3CA", "Single-A", 100.0),
+    ]
+    monthly = {}
+    all_months = set()
+    for sid, label, mult in RATING_SPECS:
+        rows = store.q("SELECT date, value FROM series WHERE sid=? AND date>='2023-12-01' ORDER BY date", (sid,))
+        if not rows:
+            continue
+        by_m = {}
+        for r in rows:
+            by_m[r["date"][:7]] = round(float(r["value"]) * mult, 1)
+        ms = sorted(by_m.keys())
+        all_months.update(ms)
+        pts = []
+        for idx, ym in enumerate(ms):
+            lvl = by_m[ym]
+            mom = round(lvl - by_m[ms[idx - 1]], 1) if idx > 0 else None
+            pts.append({"month": ym, "level_bp": lvl, "mom_bp": mom})
+        monthly[sid] = {"sid": sid, "label": label, "points": pts}
+
+    # 2. Interactive daily/weekly spread & funding series with rolling 1Y mean/std & z-score
+    CHART_SPECS = [
+        ("BAMLH0A0HYM2", "HY OAS (ICE BofA)", "bp", 100.0),
+        ("BAMLC0A0CM", "IG OAS (ICE BofA)", "bp", 100.0),
+        ("BAMLH0A1HYBB", "BB HY OAS", "bp", 100.0),
+        ("BAMLH0A2HYB", "Single-B HY OAS", "bp", 100.0),
+        ("BAMLH0A3HYC", "CCC & Lower HY OAS", "bp", 100.0),
+        ("HY_IG_OAS_SPREAD", "HY minus IG OAS", "bp", 100.0),
+        ("HY_CCC_BB_SPREAD", "CCC minus BB OAS", "bp", 100.0),
+        ("CDX_IG_5Y", "CDX IG 5Y Spread", "bp", 1.0),
+        ("CDX_CASH_BASIS", "CDX IG minus Cash IG", "bp", 1.0),
+        ("SOFR_SPREAD_10Y", "10Y SOFR Swap Spread", "bp", 1.0),
+        ("SOFR_SPREAD_30Y", "30Y SOFR Swap Spread", "bp", 1.0),
+        ("T10Y2Y", "2s10s UST Curve", "bp", 100.0),
+        ("BAA10Y", "Moody's Baa vs 10Y UST", "bp", 100.0),
+        ("PD_HY_CORP", "Primary Dealer HY Inv.", "$mm", 1.0),
+    ]
+    series_map = {}
+    macro_mispriced = []
+    for sid, label, unit, mult in CHART_SPECS:
+        rows = store.q("SELECT date, value FROM series WHERE sid=? AND date>='2021-01-01' ORDER BY date", (sid,))
+        if not rows:
+            continue
+        s = pd.Series({r["date"]: float(r["value"]) * mult for r in rows}).sort_index()
+        win = 52 if sid.startswith("PD_") else 252
+        min_p = 12 if sid.startswith("PD_") else 40
+        rm = s.rolling(win, min_periods=min_p).mean()
+        rs = s.rolling(win, min_periods=min_p).std()
+        z = (s - rm) / rs.replace(0, float("nan"))
+        cur_dt = s.index[-1]
+        cur_v = float(s.iloc[-1])
+        cur_z = None if pd.isna(z.iloc[-1]) else round(float(z.iloc[-1]), 2)
+        cur_m = None if pd.isna(rm.iloc[-1]) else round(float(rm.iloc[-1]), 1)
+        cur_sd = None if pd.isna(rs.iloc[-1]) else round(float(rs.iloc[-1]), 1)
+        # 1W and 1M calendar deltas
+        c_ts = pd.Timestamp(cur_dt)
+        d1w_cut = str((c_ts - pd.Timedelta(days=6)).date())
+        d1m_cut = str((c_ts - pd.Timedelta(days=27)).date())
+        p1w = s.loc[s.index <= d1w_cut]
+        p1m = s.loc[s.index <= d1m_cut]
+        chg_1w = round(cur_v - float(p1w.iloc[-1]), 1) if not p1w.empty else None
+        chg_1m = round(cur_v - float(p1m.iloc[-1]), 1) if not p1m.empty else None
+        pts = [
+            {
+                "date": d,
+                "v": round(float(s.loc[d]), 2),
+                "mean": None if pd.isna(rm.loc[d]) else round(float(rm.loc[d]), 2),
+                "hi": None if (pd.isna(rm.loc[d]) or pd.isna(rs.loc[d])) else round(float(rm.loc[d] + 1.5 * rs.loc[d]), 2),
+                "lo": None if (pd.isna(rm.loc[d]) or pd.isna(rs.loc[d])) else round(float(rm.loc[d] - 1.5 * rs.loc[d]), 2),
+                "z": None if pd.isna(z.loc[d]) else round(float(z.loc[d]), 2),
+            }
+            for d in s.index
+        ]
+        series_map[sid] = {
+            "sid": sid, "label": label, "unit": unit, "as_of": cur_dt,
+            "last": round(cur_v, 1), "mean_1y": cur_m, "std_1y": cur_sd, "z_1y": cur_z,
+            "chg_1w": chg_1w, "chg_1m": chg_1m, "points": pts,
+        }
+        if cur_z is not None and abs(cur_z) >= 1.0 and unit == "bp":
+            macro_mispriced.append({
+                "source": "Macro Z-Dislocation",
+                "sid": sid,
+                "name": label,
+                "level_bp": round(cur_v, 1),
+                "fair_bp": cur_m,
+                "gap_bp": round(cur_v - cur_m, 1) if cur_m is not None else None,
+                "z_1y": cur_z,
+                "chg_1m_bp": chg_1m,
+                "stance": "Wide / Cheap" if cur_z > 0 else "Tight / Rich",
+            })
+    macro_mispriced.sort(key=lambda x: abs(x["z_1y"]), reverse=True)
+
+    # 3. Single-name & bond-level mispriced spreads (BSM-Merton + HYG Curve RV + Pending LLM/Desk Memos)
+    bond_mispriced = []
+    try:
+        mert = CS.merton_signals(store, top=6)
+        for r in (mert.get("bullish_credit_catchup") or [])[:4]:
+            bond_mispriced.append({
+                "source": "BSM-Merton Catch-Up",
+                "ticker": r.get("ticker"),
+                "name": r.get("name"),
+                "bond_bp": r.get("bond_spread_bp"),
+                "fair_bp": r.get("merton_implied_spread_bp"),
+                "gap_bp": round(float(r["bond_spread_bp"]) - float(r["merton_implied_spread_bp"]), 1)
+                if r.get("bond_spread_bp") is not None and r.get("merton_implied_spread_bp") is not None else None,
+                "dd": r.get("distance_to_default"),
+                "stance": "Cheap vs BSM (Long Credit)",
+            })
+        for r in (mert.get("bearish_merton_warnings") or [])[:4]:
+            bond_mispriced.append({
+                "source": "BSM-Merton Warning",
+                "ticker": r.get("ticker"),
+                "name": r.get("name"),
+                "bond_bp": r.get("bond_spread_bp"),
+                "fair_bp": r.get("merton_implied_spread_bp"),
+                "gap_bp": round(float(r["bond_spread_bp"]) - float(r["merton_implied_spread_bp"]), 1)
+                if r.get("bond_spread_bp") is not None and r.get("merton_implied_spread_bp") is not None else None,
+                "dd": r.get("distance_to_default"),
+                "stance": "Rich vs BSM (Underweight/Hedge)",
+            })
+    except Exception:
+        pass
+    try:
+        rv = CS.curve_rv_screen(store, fund="HYG", tc_bp=45.0)
+        for r in (rv.get("cheapest_net_of_cost") or [])[:4]:
+            bond_mispriced.append({
+                "source": "HYG Curve RV (Net 45bp)",
+                "ticker": r.get("cusip") or r.get("issuer"),
+                "name": f"{r.get('issuer')} ({r.get('tier')}, {r.get('dur_bucket')})",
+                "bond_bp": r.get("spread_bp"),
+                "fair_bp": r.get("peer_median_bp"),
+                "gap_bp": r.get("net_edge_bp"),
+                "dd": None,
+                "stance": "Cheap vs Peer Curve",
+            })
+    except Exception:
+        pass
+
+    # Pending LLM / Desk trade memos for quick context
+    memos = store.q("SELECT id, title, status FROM trade_memos WHERE status='pending_approval' ORDER BY id DESC LIMIT 12")
+
+    return {
+        "months": sorted(all_months),
+        "monthly_by_rating": monthly,
+        "series": series_map,
+        "macro_mispriced": macro_mispriced,
+        "bond_mispriced": bond_mispriced,
+        "pending_memos": memos,
+    }
 
 
 def _scheduler(minutes):

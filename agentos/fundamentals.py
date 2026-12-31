@@ -24,6 +24,12 @@ CREATE TABLE IF NOT EXISTS issuer_shares(
   PRIMARY KEY(cik, period_end, filed)
 );
 CREATE INDEX IF NOT EXISTS issuer_shares_cf ON issuer_shares(cik, filed);
+CREATE TABLE IF NOT EXISTS refi_events(
+  cik INTEGER, ticker TEXT, issuer TEXT, filed TEXT, form TEXT, items TEXT,
+  accession TEXT, kind TEXT, url TEXT,
+  PRIMARY KEY(cik, accession)
+);
+CREATE INDEX IF NOT EXISTS refi_ev_cf ON refi_events(cik, filed);
 """
 
 FORMS = {"10-K", "10-Q", "10-K/A", "10-Q/A"}
@@ -65,12 +71,14 @@ FLOW_TAGS = {
     "da": [
         "DepreciationDepletionAndAmortization",
         "DepreciationAndAmortization",
+        "DepreciationAmortizationAndAccretionNet",
         "Depreciation",
     ],
     "interest": [
         "InterestExpense",
         "InterestExpenseDebt",
         "InterestAndDebtExpense",
+        "InterestExpenseNonoperating",
     ],
     "cfo": ["NetCashProvidedByUsedInOperatingActivities"],
     "capex": [
@@ -104,8 +112,8 @@ def _extract_usgaap(facts_dict, tag_list, is_flow=False):
                     days = (pd.Timestamp(end) - pd.Timestamp(start)).days
                 except ValueError:
                     continue
-                # Keep only standalone quarterly (~90d) or full annual (~365d) observations
-                if not ((75 <= days <= 105) or (330 <= days <= 385)):
+                # Keep standalone quarterly (~90d), YTD (~180d / ~270d), or full annual (~365d) observations
+                if not ((75 <= days <= 105) or (165 <= days <= 195) or (255 <= days <= 285) or (330 <= days <= 385)):
                     continue
             else:
                 days = 0
@@ -113,34 +121,96 @@ def _extract_usgaap(facts_dict, tag_list, is_flow=False):
     return out
 
 
+def _pick_best(cands):
+    """Select best XBRL fact: highest tag priority (smallest prio), then latest filing <= filed_cut."""
+    if not cands:
+        return None
+    cands.sort(key=lambda r: (r[5], -int(r[2].replace("-", ""))))
+    return cands[0]
+
+
 def _ltm_at(flow_rows, period_end, filed_cut):
-    """Compute strictly PIT LTM sum as of (period_end, filed_cut) using annual or trailing 4 standalone quarters."""
+    """Compute strictly PIT LTM sum as of (period_end, filed_cut).
+
+    Priority:
+      1. Exact-period annual 10-K (~365d) ending at `period_end`.
+      2. Standard SEC XBRL interim formula: LTM = FY_prior + YTD_cur - YTD_prior
+         (handles Q1/Q2/Q3 10-Q filings cleanly without skipping Q4 or dropping YTD cash-flow D&A).
+      3. Continuous non-overlapping 4-quarter sum spanning 345..385 total days ending at `period_end`.
+    """
     elig = [r for r in flow_rows if r[2] <= filed_cut and r[0] <= period_end]
     if not elig:
         return None
-    # Prefer an exact-period annual (10-K) observation for this period_end
+
+    # 1. Exact-period annual (10-K) observation for this period_end
     ann = [r for r in elig if r[0] == period_end and r[4] >= 330]
     if ann:
-        # Highest tag priority (smallest prio), then latest filing <= filed_cut
-        ann.sort(key=lambda r: (r[5], -int(r[2].replace("-", ""))))
-        return ann[0][3]
-    # Otherwise sum the 4 most recent distinct quarterly periods within 400 days of period_end
-    q_rows = [r for r in elig if 75 <= r[4] <= 105]
+        return _pick_best(ann)[3]
+
+    # 2. Standard SEC interim formula: FY_prior + YTD_cur - YTD_prior
+    #    Match YTD_cur ending at period_end (Q1: ~90d, Q2: ~180d, Q3: ~270d) against the prior fiscal year
+    #    whose end is within +/-10 days of YTD_cur.start - 1 day, and prior-year YTD of matching duration.
+    ytd_cands = [r for r in elig if r[0] == period_end and 75 <= r[4] <= 285 and r[1]]
+    if ytd_cands:
+        # Prefer longest YTD window ending at period_end (e.g. 270d 9M YTD over 90d standalone Q3), then best prio
+        ytd_cands.sort(key=lambda r: (-r[4], r[5], -int(r[2].replace("-", ""))))
+        fy_rows = [r for r in elig if 330 <= r[4] <= 385 and r[1]]
+        for ytd_cur in ytd_cands:
+            ytd_start_ts = pd.Timestamp(ytd_cur[1])
+            ytd_end_ts = pd.Timestamp(ytd_cur[0])
+            ytd_days = ytd_cur[4]
+            # Find prior FY ending right before ytd_cur starts (preferring same tag priority)
+            fy_match = [
+                f for f in fy_rows
+                if abs((ytd_start_ts - pd.Timestamp(f[0])).days) <= 10
+            ]
+            if not fy_match:
+                continue
+            fy_match.sort(key=lambda r: (0 if r[5] == ytd_cur[5] else 1, r[5], -int(r[2].replace("-", ""))))
+            fy_prior = fy_match[0]
+            fy_start_ts = pd.Timestamp(fy_prior[1])
+            # Find prior-year YTD starting near FY_prior.start with same duration (+/-12d) ending ~1y before period_end
+            ytd_prev_match = [
+                p for p in elig
+                if p[1]
+                and abs(p[4] - ytd_days) <= 12
+                and abs((pd.Timestamp(p[1]) - fy_start_ts).days) <= 10
+                and 345 <= (ytd_end_ts - pd.Timestamp(p[0])).days <= 385
+            ]
+            if ytd_prev_match:
+                ytd_prev_match.sort(key=lambda r: (0 if r[5] == ytd_cur[5] else 1, r[5], -int(r[2].replace("-", ""))))
+                ytd_prior = ytd_prev_match[0]
+                return fy_prior[3] + ytd_cur[3] - ytd_prior[3]
+
+    # 3. Fallback: 4 distinct continuous non-overlapping standalone quarters covering 345..385 total days
+    q_rows = [r for r in elig if 75 <= r[4] <= 105 and r[1]]
     if not q_rows:
         return None
-    cut_lo = (pd.Timestamp(period_end) - pd.Timedelta(days=400)).strftime("%Y-%m-%d")
+    pe_ts = pd.Timestamp(period_end)
+    cut_lo = (pe_ts - pd.Timedelta(days=385)).strftime("%Y-%m-%d")
     by_end = {}
     for r in q_rows:
         if r[0] < cut_lo:
             continue
         cur = by_end.get(r[0])
-        # Keep best tag priority, then latest filing <= filed_cut
         if cur is None or (r[5], -int(r[2].replace("-", ""))) < (cur[5], -int(cur[2].replace("-", ""))):
             by_end[r[0]] = r
     ends = sorted(by_end, reverse=True)[:4]
-    if len(ends) < 4:
+    if len(ends) < 4 or ends[0] != period_end:
         return None
-    return sum(by_end[e][3] for e in ends)
+    picked = [by_end[e] for e in ends]
+    earliest_start = min(pd.Timestamp(r[1]) for r in picked)
+    total_span = (pe_ts - earliest_start).days
+    # Reject if gaps or double-counted quarters break a continuous ~1-year window
+    if not (345 <= total_span <= 385):
+        return None
+    # Verify adjacent quarters do not overlap or skip a quarter (gap <= 15 days)
+    picked_asc = sorted(picked, key=lambda r: r[1])
+    for a, b in zip(picked_asc, picked_asc[1:]):
+        gap = (pd.Timestamp(b[1]) - pd.Timestamp(a[0])).days
+        if not (-5 <= gap <= 15):
+            return None
+    return sum(r[3] for r in picked)
 
 
 def parse_companyfacts(raw, cik, ticker=None, name=None):
@@ -185,7 +255,8 @@ def parse_companyfacts(raw, cik, ticker=None, name=None):
 
         ebit = _ltm_at(fl["ebit"], period_end, filed)
         da = _ltm_at(fl["da"], period_end, filed)
-        ltm_ebitda = (ebit + abs(da)) if (ebit is not None and da is not None) else ebit
+        # Only compute LTM EBITDA when both EBIT and D&A are available (or if D&A is unavailable, do not mislabel EBIT as EBITDA)
+        ltm_ebitda = (ebit + abs(da)) if (ebit is not None and da is not None) else None
         ltm_int = _ltm_at(fl["interest"], period_end, filed)
         ltm_int = abs(ltm_int) if ltm_int is not None else None
         cfo = _ltm_at(fl["cfo"], period_end, filed)
@@ -259,6 +330,15 @@ def ingest_fundamentals(store, offline=False, limit=60):
                 f"WHERE cik IS NOT NULL AND cls=? GROUP BY cik ORDER BY sum({col}) DESC LIMIT ?",
                 (cls, k)):
                 targets[int(r["cik"])] = (r["ticker"] or "", r["name"] or "")
+        # Also include all multi-bond TMT (Communications & Technology) issuers with CIKs for refinancing RV
+        if store.has_table("bond_spread_hist"):
+            for r in store.q(
+                "SELECT i.cik, max(i.ticker) ticker, max(i.sec_name) name FROM issuer_ref i "
+                "JOIN bond_spread_hist b ON substr(b.cusip,1,6)=i.cusip6 "
+                "WHERE i.cik IS NOT NULL AND b.sector IN ('Communications', 'Technology') "
+                "GROUP BY i.cik HAVING count(DISTINCT b.cusip) >= 2 ORDER BY avg(b.spread_bp) DESC LIMIT 45"
+            ):
+                targets[int(r["cik"])] = (r["ticker"] or "", r["name"] or "")
         # Fill missing tickers for curated ISSUERS if present in issuer_ref
         for cik in list(targets):
             if not targets[cik][0]:
@@ -287,17 +367,87 @@ def ingest_fundamentals(store, offline=False, limit=60):
     return {"ciks_parsed": ok, "fundamental_snapshots": total_rows, "share_snapshots": share_rows}
 
 
+REFI_8K_ITEMS = ("1.01", "2.03", "2.04", "3.03")
+
+
+def parse_sec_refi_8k(raw, cik, ticker="", name=""):
+    """Extract real SEC Form 8-K debt refinancing / credit facility events (Items 1.01, 2.03, 2.04, 3.03)."""
+    data = json.loads(raw)
+    entity = data.get("name") or name or ""
+    rec = (data.get("filings") or {}).get("recent") or {}
+    forms = rec.get("form") or []
+    dates = rec.get("filingDate") or []
+    items_l = rec.get("items") or []
+    accs = rec.get("accessionNumber") or []
+    rows = []
+    for form, dt, its, acc in zip(forms, dates, items_l, accs):
+        if str(form) != "8-K" or not dt or str(dt) < "2022-01-01":
+            continue
+        it_list = [str(x).strip() for x in (its if isinstance(its, list) else str(its or "").split(",")) if str(x).strip()]
+        matched = [x for x in it_list if x in REFI_8K_ITEMS]
+        if not matched:
+            continue
+        kind = "debt_issuance_refi" if "2.03" in matched else ("debt_acceleration_stress" if "2.04" in matched else "credit_agreement_101")
+        acc_clean = str(acc).replace("-", "")
+        url = f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{acc_clean}/{acc}-index.htm"
+        rows.append((int(cik), ticker or "", entity, str(dt)[:10], str(form), ",".join(it_list), str(acc), kind, url))
+    return rows
+
+
+def ingest_tmt_refi_8k(store, offline=False, limit=50):
+    """Ingest real SEC EDGAR 8-K refinancing & credit-facility filing histories for multi-bond TMT issuers."""
+    store.executescript(SCHEMA)
+    if not store.has_table("issuer_ref") or not store.has_table("bond_spread_hist"):
+        return {"ciks": 0, "refi_events": 0}
+    h = {"User-Agent": SEC_UA}
+    cands = store.q(
+        "SELECT i.cik, max(i.ticker) ticker, max(i.name) name FROM issuer_ref i "
+        "JOIN bond_spread_hist b ON substr(b.cusip,1,6)=i.cusip6 "
+        "WHERE i.cik IS NOT NULL AND b.sector IN ('Communications', 'Technology') "
+        "GROUP BY i.cik HAVING count(DISTINCT b.cusip) >= 2 ORDER BY avg(b.spread_bp) DESC LIMIT ?",
+        (int(limit),),
+    )
+    ok, total = 0, 0
+    for r in cands:
+        cik = int(r["cik"])
+        snap = f"edgar_sub/CIK{cik:010d}.json"
+        try:
+            if not offline:
+                time.sleep(0.12)
+            raw = fetch(f"https://data.sec.gov/submissions/CIK{cik:010d}.json", snap, offline, h)
+            rows = parse_sec_refi_8k(raw, cik, ticker=r["ticker"] or "", name=r["name"] or "")
+            if rows:
+                store.x("INSERT OR REPLACE INTO refi_events VALUES(?,?,?,?,?,?,?,?,?)", rows, many=True)
+                ok += 1
+                total += len(rows)
+        except (RuntimeError, ValueError, KeyError):
+            continue
+    return {"ciks": ok, "refi_events": total}
+
+
 # ---------------------------------------------------------------- strictly PIT queries & credit screens
 def fundamentals_as_of(store, cik, as_of="9999-12-31"):
-    """Return an issuer's latest fundamentals filed ON OR BEFORE `as_of` (strict PIT, zero look-ahead)."""
+    """Return an issuer's latest fundamentals filed ON OR BEFORE `as_of` (strict PIT, zero look-ahead).
+
+    Deduplicates by fiscal `period_end` (keeping the latest filing <= `as_of` per fiscal period) and
+    orders by `period_end DESC` so comparative prior-year balance-sheet rows in a 10-Q never corrupt QoQ deltas.
+    """
     store.executescript(SCHEMA)
-    rows = store.q(
+    raw_rows = store.q(
         "SELECT * FROM issuer_fundamentals WHERE cik=? AND filed<=? "
-        "ORDER BY filed DESC, period_end DESC LIMIT 2", (int(cik), str(as_of)[:10]))
-    if not rows:
+        "ORDER BY period_end DESC, filed DESC", (int(cik), str(as_of)[:10]))
+    if not raw_rows:
         return None
-    cur = rows[0]
-    prev = rows[1] if len(rows) > 1 else None
+    by_pe = []
+    seen_pe = set()
+    for r in raw_rows:
+        if r["period_end"] not in seen_pe:
+            seen_pe.add(r["period_end"])
+            by_pe.append(r)
+        if len(by_pe) >= 2:
+            break
+    cur = by_pe[0]
+    prev = by_pe[1] if len(by_pe) > 1 else None
     sh = shares_as_of(store, cik, as_of=as_of)
     out = {
         "cik": cur["cik"], "ticker": cur["ticker"], "name": cur["name"],
@@ -307,6 +457,7 @@ def fundamentals_as_of(store, cik, as_of="9999-12-31"):
         "cash_mm": round(cur["cash"] / 1e6, 1) if cur["cash"] is not None else None,
         "net_debt_mm": round(cur["net_debt"] / 1e6, 1) if cur["net_debt"] is not None else None,
         "ltm_ebitda_mm": round(cur["ltm_ebitda"] / 1e6, 1) if cur["ltm_ebitda"] is not None else None,
+        "ltm_fcf_mm": round(cur["ltm_fcf"] / 1e6, 1) if cur["ltm_fcf"] is not None else None,
         "shares_out": sh["shares_out"] if sh else None,
         "net_leverage": cur["net_leverage"],
         "interest_coverage": cur["interest_coverage"],
@@ -328,20 +479,30 @@ def leverage_screen(store, cls=None, top=15):
         join_ref = "JOIN (SELECT DISTINCT cik, cls FROM issuer_ref WHERE cik IS NOT NULL) r ON r.cik=f.cik "
         where_cls = "WHERE r.cls=? "
         args = (cls.upper(),)
-    rows = store.q(
-        f"SELECT f.* FROM issuer_fundamentals f "
-        f"JOIN (SELECT cik, max(filed) filed FROM issuer_fundamentals GROUP BY cik) l ON f.cik=l.cik AND f.filed=l.filed "
-        f"{join_ref}{where_cls}GROUP BY f.cik", args)
-    if not rows:
+    # Pick latest fiscal period_end (and latest filing for that period) per issuer
+    raw = store.q(
+        f"SELECT f.* FROM issuer_fundamentals f {join_ref}{where_cls}"
+        f"ORDER BY f.cik, f.period_end DESC, f.filed DESC", args)
+    if not raw:
         return {"note": "no XBRL fundamentals ingested yet; run ingest --only fundamentals"}
-    df = pd.DataFrame(rows)
-    # Attach QoQ leverage delta where >= 2 filings exist
+    latest_rows = []
     deltas = {}
-    for cik in df["cik"].tolist():
-        hist = store.q("SELECT net_leverage FROM issuer_fundamentals WHERE cik=? AND net_leverage IS NOT NULL "
-                       "ORDER BY filed DESC, period_end DESC LIMIT 2", (int(cik),))
-        if len(hist) == 2:
-            deltas[int(cik)] = round(hist[0]["net_leverage"] - hist[1]["net_leverage"], 2)
+    by_cik = {}
+    for r in raw:
+        by_cik.setdefault(int(r["cik"]), []).append(r)
+    for cik, clist in by_cik.items():
+        dedup = []
+        seen_pe = set()
+        for r in clist:
+            if r["period_end"] not in seen_pe:
+                seen_pe.add(r["period_end"])
+                dedup.append(r)
+        if dedup:
+            latest_rows.append(dedup[0])
+            levs = [x["net_leverage"] for x in dedup if x["net_leverage"] is not None]
+            if len(levs) >= 2:
+                deltas[cik] = round(levs[0] - levs[1], 2)
+    df = pd.DataFrame(latest_rows)
     df["lev_chg"] = df["cik"].map(deltas)
     fmt = lambda z: [{
         "cik": int(r.cik), "ticker": r.ticker, "name": r.name, "filed": r.filed, "period_end": r.period_end,

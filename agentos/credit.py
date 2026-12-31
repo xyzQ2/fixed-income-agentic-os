@@ -212,7 +212,9 @@ FUNDS = {  # ticker: (SEC series id, IG/HY, role). Series ids from sec.gov/files
 BENCHES = {"IG": "USIG", "HY": "USHY"}
 BENCH = BENCHES["IG"]
 bench = lambda fund: BENCHES[FUNDS[fund][1]] if fund in FUNDS else BENCH
-NPORT_FILINGS = 5  # latest quarters per fund: four quarter-on-quarter changes
+NPORT_FILINGS = 8        # active mutual funds: 2 years (8 quarters)
+NPORT_FILINGS_HIST = 24  # core IG/HY index & ETF bond pricing panels: 6 full years (2020-2026)
+NPORT_HIST_FUNDS = {"USIG", "LQD", "USHY", "HYG", "JNK", "SJNK", "SHYG", "ANGL", "FALN"}
 
 
 def _strip(root):
@@ -244,16 +246,26 @@ def parse_nport(xml):
             "net_assets": num(f, "netAssets"), "cash_usd": cash, "flows": flows, "holdings": hold}
 
 
-def ingest_nport(store, offline=False):
+def ingest_nport(store, offline=False, funds=None):
     h, n = {"User-Agent": SEC_UA}, 0
-    for fund, (sid, _, _) in FUNDS.items():
+    target_funds = {k: v for k, v in FUNDS.items() if (funds is None or k in funds)}
+    for fund, (sid, _, _) in target_funds.items():
+        lim = NPORT_FILINGS_HIST if fund in NPORT_HIST_FUNDS else NPORT_FILINGS
+        atom_name = f"nport/{sid}_40.atom" if lim > 10 else f"nport/{sid}.atom"
         try:
             atom = fetch(f"https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={sid}&type=NPORT-P"
-                         f"&dateb=&owner=include&count=10&output=atom", f"nport/{sid}.atom", offline, h)
+                         f"&dateb=&owner=include&count=40&output=atom", atom_name, offline, h)
         except RuntimeError:
-            continue
+            # Fallback to existing 10-entry offline snapshot if offline and _40.atom isn't cached yet
+            if offline and atom_name.endswith("_40.atom"):
+                try:
+                    atom = fetch("", f"nport/{sid}.atom", True, h)
+                except RuntimeError:
+                    continue
+            else:
+                continue
         entries = re.findall(rb"<filing-date>([^<]+)</filing-date>.*?<filing-href>([^<]+)</filing-href>", atom, re.S)
-        for filed, href in entries[:NPORT_FILINGS]:
+        for filed, href in entries[:lim]:
             filed, base = filed.decode(), href.decode().rsplit("/", 1)[0]
             snap = SNAP / "nport" / f"{sid}_{base.rsplit('/', 1)[-1]}.xml"
             try:  # a filing never changes: reuse the snapshot

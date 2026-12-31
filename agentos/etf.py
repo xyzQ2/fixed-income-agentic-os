@@ -58,7 +58,11 @@ VANECK = {  # ticker: (url slug, class)
     "ANGL": ("angel-high-yield-bond-etf-angl", "HY"),
 }
 VANGUARD = ["VCIT", "VCSH", "VCLT", "VTC"]
-HIST_ETFS = ["HYG", "JNK", "LQD", "TLT", "IEF", "SHY", "ANGL", "HYGH", "BKLN"]
+HIST_ETFS = [
+    "HYG", "JNK", "LQD", "TLT", "IEF", "SHY", "IEI",
+    "ANGL", "FALN", "HYGH", "BKLN",
+    "VCSH", "VCIT", "VCLT", "SHYG", "SJNK",
+]
 SSGA = "https://www.ssga.com/us/en/intermediary/library-content/products/fund-data/etfs/us/{kind}-us-en-{t}.xlsx"
 VANECK_URL = "https://www.vaneck.com/us/en/investments/{slug}/downloads/{kind}/"
 
@@ -101,9 +105,15 @@ ETF_DESC = {
     "ETF_TR_TLT": "TLT 20Y+ UST total return index (dividend-reinvested, base 100 at inception 2002)",
     "ETF_TR_IEF": "IEF 7-10Y UST total return index (dividend-reinvested, base 100 at inception 2002)",
     "ETF_TR_SHY": "SHY 1-3Y UST total return index (dividend-reinvested, base 100 at inception 2002)",
-    "ETF_HY_XS_UST": "duration-hedged HY excess total-return index (HYG minus 0.55*IEF - 0.45*SHY, base 100, back to 2007)",
-    "ETF_IG_XS_UST": "duration-hedged IG excess total-return index (LQD minus 0.70*IEF - 0.30*TLT, base 100, back to 2002)",
+    "ETF_HY_XS_UST": "duration-hedged HY excess total-return index (HYG minus 0.29*IEF - 0.71*SHY, ~3.5y dur-matched, base 100, back to 2007)",
+    "ETF_IG_XS_UST": "duration-hedged IG excess total-return index (LQD minus 0.90*IEF - 0.10*TLT, ~8.4y dur-matched, base 100, back to 2002)",
     "ETF_HY_IG_TR": "HYG vs LQD total-return ratio (base 100 in 2007; rises when HY outperforms IG)",
+    "ETF_IG_CURVE_2S5S_5S10S": "IG credit curve front-vs-belly duration-matched excess TR (2.30*VCSH_XS - VCIT_XS, base 100, back to 2009)",
+    "ETF_IG_CURVE_5S10S_LONG": "IG credit curve belly-vs-long duration-matched excess TR (2.03*VCIT_XS - VCLT_XS, base 100, back to 2009)",
+    "ETF_HY_CURVE_FRONT_BROAD": "HY credit curve 0-5Y vs broad HY duration-matched excess TR (1.59*SJNK_XS - HYG_XS, base 100, back to 2012)",
+    "ETF_FA_VS_HY": "Fallen Angel vs Broad HY duration-matched basis TR index (ANGL - HYG - 0.30*(IEF - SHY), base 100, back to 2012)",
+    "ETF_HY_LOAN_BASIS": "HY Bond vs Senior Leveraged Loan cash-matched credit basis TR (HYG_XS - (BKLN - SHY), base 100, back to 2011)",
+    "ETF_LOAN_XS_CASH": "Senior Leveraged Loan excess TR over overnight cash (BKLN minus daily DFF/SOFR cash return, base 100, back to 2011)",
 }
 
 UST = {
@@ -352,22 +362,68 @@ def ingest_etf_history(store, offline=False):
         if t in panels and len(panels[t]) > 20:
             s = panels[t]
             _put(store, f"ETF_TR_{t}", 100.0 * s / s.iloc[0], ETF_DESC[f"ETF_TR_{t}"])
-    # Duration-hedged HY & IG excess total return indices (18+ years back to 2007 / 2002)
+    # True self-financing modified-duration-matched HY & IG excess total return indices (zero OLS return fitting)
     if {"HYG", "IEF", "SHY"} <= set(panels):
         j = pd.concat([panels["HYG"], panels["IEF"], panels["SHY"]], axis=1, join="inner").pct_change().dropna()
         if len(j) > 20:
-            xs = j.iloc[:, 0] - 0.55 * j.iloc[:, 1] - 0.45 * j.iloc[:, 2]
+            # HYG ~3.5y mod dur matched by 0.29*IEF (~7.5y) + 0.71*SHY (~1.9y) = 3.52y (weights sum to 1.0)
+            xs = j.iloc[:, 0] - 0.29 * j.iloc[:, 1] - 0.71 * j.iloc[:, 2]
             _put(store, "ETF_HY_XS_UST", 100.0 * (1.0 + xs).cumprod(), ETF_DESC["ETF_HY_XS_UST"])
     if {"LQD", "IEF", "TLT"} <= set(panels):
         j = pd.concat([panels["LQD"], panels["IEF"], panels["TLT"]], axis=1, join="inner").pct_change().dropna()
         if len(j) > 20:
-            xs = j.iloc[:, 0] - 0.70 * j.iloc[:, 1] - 0.30 * j.iloc[:, 2]
+            # LQD ~8.4y mod dur matched by 0.90*IEF (~7.5y) + 0.10*TLT (~16.5y) = 8.40y (weights sum to 1.0)
+            xs = j.iloc[:, 0] - 0.90 * j.iloc[:, 1] - 0.10 * j.iloc[:, 2]
             _put(store, "ETF_IG_XS_UST", 100.0 * (1.0 + xs).cumprod(), ETF_DESC["ETF_IG_XS_UST"])
     if {"HYG", "LQD"} <= set(panels):
         j = pd.concat([panels["HYG"], panels["LQD"]], axis=1, join="inner").dropna()
         if len(j) > 20:
             ratio = j.iloc[:, 0] / j.iloc[:, 1]
             _put(store, "ETF_HY_IG_TR", 100.0 * ratio / ratio.iloc[0], ETF_DESC["ETF_HY_IG_TR"])
+    # Duration-matched Credit Curve Steepener/Flattener & Basis Total-Return Indices (real 14-17y daily ETF history)
+    if {"VCSH", "VCIT", "SHY", "IEI", "IEF"} <= set(panels):
+        j = pd.concat([panels["VCSH"], panels["VCIT"], panels["SHY"], panels["IEI"], panels["IEF"]], axis=1, join="inner").pct_change().dropna()
+        if len(j) > 20:
+            vcsh_xs = j.iloc[:, 0] - 0.68 * j.iloc[:, 2] - 0.32 * j.iloc[:, 3]  # ~2.7y mod dur matched
+            vcit_xs = j.iloc[:, 1] - 0.42 * j.iloc[:, 3] - 0.58 * j.iloc[:, 4]  # ~6.2y mod dur matched
+            # CS01-neutral credit curve steepener (6.2 / 2.7 = 2.30x front vs 1.0x belly)
+            crv_fb = 2.30 * vcsh_xs - vcit_xs
+            _put(store, "ETF_IG_CURVE_2S5S_5S10S", 100.0 * (1.0 + crv_fb).cumprod(), ETF_DESC["ETF_IG_CURVE_2S5S_5S10S"])
+    if {"VCIT", "VCLT", "IEI", "IEF", "TLT"} <= set(panels):
+        j = pd.concat([panels["VCIT"], panels["VCLT"], panels["IEI"], panels["IEF"], panels["TLT"]], axis=1, join="inner").pct_change().dropna()
+        if len(j) > 20:
+            vcit_xs = j.iloc[:, 0] - 0.42 * j.iloc[:, 2] - 0.58 * j.iloc[:, 3]  # ~6.2y mod dur matched
+            vclt_xs = j.iloc[:, 1] - 0.48 * j.iloc[:, 3] - 0.52 * j.iloc[:, 4]  # ~12.6y mod dur matched
+            crv_bl = 2.03 * vcit_xs - vclt_xs
+            _put(store, "ETF_IG_CURVE_5S10S_LONG", 100.0 * (1.0 + crv_bl).cumprod(), ETF_DESC["ETF_IG_CURVE_5S10S_LONG"])
+    if {"SJNK", "HYG", "SHY", "IEI", "IEF"} <= set(panels):
+        j = pd.concat([panels["SJNK"], panels["HYG"], panels["SHY"], panels["IEI"], panels["IEF"]], axis=1, join="inner").pct_change().dropna()
+        if len(j) > 20:
+            sjnk_xs = j.iloc[:, 0] - 0.88 * j.iloc[:, 2] - 0.12 * j.iloc[:, 3]  # ~2.2y mod dur matched
+            hyg_xs = j.iloc[:, 1] - 0.29 * j.iloc[:, 4] - 0.71 * j.iloc[:, 2]   # ~3.5y mod dur matched
+            crv_hy = 1.59 * sjnk_xs - hyg_xs
+            _put(store, "ETF_HY_CURVE_FRONT_BROAD", 100.0 * (1.0 + crv_hy).cumprod(), ETF_DESC["ETF_HY_CURVE_FRONT_BROAD"])
+    if {"ANGL", "HYG", "IEF", "SHY"} <= set(panels):
+        j = pd.concat([panels["ANGL"], panels["HYG"], panels["IEF"], panels["SHY"]], axis=1, join="inner").pct_change().dropna()
+        if len(j) > 20:
+            # ANGL (~4.8y) vs HYG (~3.5y): hedge ~1.3y residual duration mismatch via 0.30*(IEF - SHY)
+            basis_fa = (j.iloc[:, 0] - j.iloc[:, 1]) - 0.30 * (j.iloc[:, 2] - j.iloc[:, 3])
+            _put(store, "ETF_FA_VS_HY", 100.0 * (1.0 + basis_fa).cumprod(), ETF_DESC["ETF_FA_VS_HY"])
+    if {"HYG", "IEF", "SHY", "BKLN"} <= set(panels):
+        j = pd.concat([panels["HYG"], panels["IEF"], panels["SHY"], panels["BKLN"]], axis=1, join="inner").pct_change().dropna()
+        if len(j) > 20:
+            hyg_xs = j.iloc[:, 0] - 0.29 * j.iloc[:, 1] - 0.71 * j.iloc[:, 2]
+            # Subtract BKLN excess over SHY so both legs are excess-over-Treasury (no short-SOFR units mismatch)
+            bkln_xs = j.iloc[:, 3] - j.iloc[:, 2]
+            basis_hl = hyg_xs - bkln_xs
+            _put(store, "ETF_HY_LOAN_BASIS", 100.0 * (1.0 + basis_hl).cumprod(), ETF_DESC["ETF_HY_LOAN_BASIS"])
+    if "BKLN" in panels and len(panels["BKLN"]) > 20:
+        bk = panels["BKLN"].pct_change().dropna()
+        dff_rows = store.q("SELECT date, value FROM series WHERE sid='DFF' ORDER BY date")
+        if dff_rows:
+            dff = pd.Series({r["date"]: float(r["value"]) for r in dff_rows}).reindex(bk.index).ffill().shift(1).fillna(0.0)
+            loan_xs = bk - (dff / 100.0) / 252.0
+            _put(store, "ETF_LOAN_XS_CASH", 100.0 * (1.0 + loan_xs).cumprod(), ETF_DESC["ETF_LOAN_XS_CASH"])
     return loaded
 
 

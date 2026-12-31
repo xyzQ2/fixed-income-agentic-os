@@ -62,13 +62,44 @@
   .panel.primary { border-top:3px solid var(--teal) }
   .cols { display:grid; grid-template-columns:minmax(0,3fr) minmax(0,2fr); gap:20px; align-items:start }
   #alpha .cols { grid-template-columns:minmax(0,1fr) minmax(0,1fr) }
+  #signals .cols { grid-template-columns:minmax(0,1.15fr) minmax(0,1fr) }
+  .cols .panel { min-width:0 }
+  .cols th, .cols td { padding:7px 8px; font-size:12.5px }
+  .cols th { font-size:11.8px }
+  .sticky-col { display:flex; flex-direction:column; gap:20px; position:sticky; top:16px; min-width:0 }
 
   /* Figures band: one row of facts, not a card per number */
   .figures { display:flex; flex-wrap:wrap; margin:0 0 20px; background:var(--surface); border:1px solid var(--rule); border-radius:4px }
-  .figures div { padding:14px 20px; border-right:1px solid var(--rule-2); flex:1 1 150px }
+  .figures div { padding:14px 18px; border-right:1px solid var(--rule-2); flex:1 1 165px; min-width:0 }
   .figures div:last-child { border-right:0 }
-  .figures dt { font-size:13px; color:var(--ink-2) }
-  .figures dd { margin:2px 0 0; font-size:24px; font-weight:600; letter-spacing:-.01em }
+  .figures dt { font-size:12.5px; color:var(--ink-2) }
+  .figures dd { margin:2px 0 0; font-size:22px; font-weight:600; letter-spacing:-.01em }
+  .delta-row { display:flex; gap:10px; flex-wrap:wrap; margin-top:5px; font-size:11.5px; font-weight:500; color:var(--ink-2) }
+  .delta-pill { display:inline-flex; align-items:center; gap:3px; padding:1px 6px; border-radius:3px; background:#f3f6f7; white-space:nowrap }
+  .delta-pill.up { color:var(--approve); background:var(--approve-wash) }
+  .delta-pill.dn { color:var(--reject); background:var(--reject-wash) }
+  .delta-pill.neu { color:var(--ink-2); background:#eef2f3 }
+  .fig-sub { font-size:11px; color:var(--ink-3); margin-top:3px }
+
+  /* Interactive D3 charts */
+  .chart-ctrl { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:10px }
+  .pill-group { display:inline-flex; gap:4px; flex-wrap:wrap; align-items:center }
+  button.pill { font:600 11.5px var(--ui); padding:4px 9px; border-radius:99px; border:1px solid var(--rule); background:var(--surface); color:var(--ink-2); cursor:pointer; display:inline-flex; align-items:center; gap:5px }
+  button.pill:hover { border-color:var(--teal); color:var(--ink) }
+  button.pill.active { background:var(--teal); border-color:var(--teal); color:#fff }
+  button.pill .dot { width:8px; height:8px; border-radius:50%; display:inline-block }
+  .chart-box { position:relative; width:100%; min-height:240px }
+  .chart-box svg { width:100%; display:block; overflow:visible }
+  .chart-tip { position:absolute; pointer-events:none; background:rgba(15,42,47,.95); color:#fff; padding:8px 10px; border-radius:4px; font-size:12px; line-height:1.45; box-shadow:0 6px 20px rgba(0,0,0,.22); z-index:20; display:none; max-width:260px }
+  .chart-kpis { display:flex; gap:14px; flex-wrap:wrap; font-size:12px; color:var(--ink-2); padding:7px 10px; background:#f8faf9; border:1px solid var(--rule-2); border-radius:4px; margin-bottom:10px }
+  .chart-kpis b { color:var(--ink) }
+  .clickable-row { cursor:pointer }
+  .clickable-row:hover { background:#f0f6f7 }
+  select.ctrl-sel { font:600 12.5px var(--ui); color:var(--ink); padding:4px 8px; border:1px solid var(--rule); border-radius:4px; background:var(--surface) }
+  .memo-list { list-style:none; margin:0; padding:0 }
+  .memo-list li { display:grid; grid-template-columns:46px minmax(0,1fr) auto; gap:14px; align-items:center; padding:12px 18px; border-bottom:1px solid var(--rule-2) }
+  .memo-list li:last-child { border-bottom:0 }
+  .arch-tag { display:inline-block; font-size:11px; font-weight:700; padding:1px 7px; border-radius:3px; background:var(--teal-wash); color:var(--teal-ink); margin-right:6px }
 
   /* Tables */
   .scroll { overflow-x:auto }
@@ -196,6 +227,7 @@
   <nav role="tablist" aria-label="Sections">
     <p>Desk</p>
     <button role="tab" data-t="overview" aria-selected="true">Overview</button>
+    <button role="tab" data-t="portfolio" aria-selected="false">Portfolio &amp; regimes</button>
     <button role="tab" data-t="trials" aria-selected="false">Hypotheses <span class="badge" id="navbadge" aria-label="awaiting review"></span></button>
     <button role="tab" data-t="signals" aria-selected="false">Signals and markets</button>
     <button role="tab" data-t="alpha" aria-selected="false">Alpha, RV and funding</button>
@@ -220,12 +252,41 @@
         </header>
         <ul class="queue" id="queue"></ul>
       </div>
+      <div class="panel primary">
+        <header><h2>Pending desk trade memos</h2><small id="memocount">Exploratory / prospective recommendations queued for PM review</small></header>
+        <ul class="memo-list" id="memoqueue"></ul>
+      </div>
       <dl class="figures" id="figures"></dl>
       <div class="cols">
         <div class="panel"><header><h2>Latest desk brief</h2><small id="briefmeta">Written by the briefing agent</small></header>
           <div class="body brief-pane"><div class="prose md" id="brief">No completed run yet. Start one from Research runs.</div></div></div>
         <div class="panel"><header><h2>How the agents acted in the latest research cycle</h2><small id="agencymeta"></small></header>
           <div class="body" id="agency"></div></div>
+      </div>
+    </section>
+
+    <section id="portfolio" hidden>
+      <p class="lede">Risk-budgeted multi-signal fixed-income portfolio across the 7 liquid tradable instruments (2Y/10Y/30Y UST, 2s10s curve, LQD/HYG excess return, CDX IG) with strictly in-sample orthogonal selection, monthly expanding-window ERC risk parity, PIT crisis-regime throttling, and a live Value-Trap-filtered cross-sectional credit sleeve. Research allocation only — human PM sign-off required.</p>
+      <dl class="figures" id="portfigs"></dl>
+      <div class="cols">
+        <div class="panel primary"><header><h2>Live tradable blotter (75% macro risk budget)</h2><small id="blotmeta">Aggregated net risk weights across active orthogonal sleeves</small></header>
+          <div class="scroll"><table id="blottab"></table></div></div>
+        <div class="panel"><header><h2>PIT macro regime &amp; recent transitions</h2><small id="regmeta">Strictly publication-lagged rate cycle, curve slope &amp; vol stress</small></header>
+          <div class="scroll"><table id="regtab"></table></div></div>
+      </div>
+      <div class="panel"><header><h2>Selected orthogonal sleeves (strictly IS-qualified)</h2><small id="slmeta">Exact daily mark-to-market net Sharpe &amp; Newey-West HAC t</small></header>
+        <div class="scroll"><table id="sltab"></table></div></div>
+      <div class="cols">
+        <div class="panel"><header><h2>OOS annual &amp; TC stress performance (2021–2026)</h2><small id="tcmeta">Expanding-window walk-forward composite</small></header>
+          <div class="scroll"><table id="portyrtab"></table></div></div>
+        <div class="panel"><header><h2>Live cross-sectional credit sleeve (25% budget)</h2><small id="csmeta">Merton + HYG Curve RV, Value-Trap gated (live-only, never back-filled)</small></header>
+          <div class="scroll"><table id="cstab"></table></div></div>
+      </div>
+      <div class="cols">
+        <div class="panel"><header><h2>Leveraged cash-flow TMT refinancing RV</h2><small id="tmtmeta">SEC XBRL FCF, maturity walls, 8-K Items 1.01/2.03 &amp; peer OLS residual</small></header>
+          <div class="scroll"><table id="tmttab"></table></div></div>
+        <div class="panel"><header><h2>Single-name credit curves &amp; roll-down decay</h2><small id="ccmeta">1s3s, 2s5s, 3s5s steepeners vs 5s7s, 5s10s flatteners &amp; boxes</small></header>
+          <div class="scroll"><table id="cctab"></table></div></div>
       </div>
     </section>
 
@@ -244,24 +305,82 @@
       <div class="panel"><header><h2>Forward live signal ledger</h2><small id="ledmeta">Immutable out-of-time paper-trading calls marked to subsequent closes</small></header>
         <div class="scroll"><table id="ledtab"></table></div></div>
       <div class="cols">
-        <div class="panel"><header><h2>Market snapshot</h2><small>FRED, Treasury.gov, NY Fed, OFR FSI, DTCC, TRACE, ETFs; daily</small></header><div class="scroll"><table id="mkttab"></table></div></div>
-        <div class="panel"><header><h2>Theme pressure, last 14 days</h2><small>Typed news events, live only</small></header><div class="scroll"><table id="themetab"></table></div></div>
+        <div class="panel"><header><h2>Market snapshot</h2><small>Click a spread row to plot it on the right · FRED, NY Fed, DTCC, TRACE</small></header><div class="scroll"><table id="mkttab"></table></div></div>
+        <div class="sticky-col">
+          <div class="panel" style="margin:0"><header><h2>Theme pressure, last 14 days</h2><small>Typed news events, live only</small></header><div class="scroll"><table id="themetab"></table></div></div>
+          <div class="panel primary" style="margin:0">
+            <header>
+              <h2>Interactive spreads &amp; mispriced dislocations</h2>
+              <div class="actions pill-group" id="sigChartMode">
+                <button class="pill active" data-mode="series">Spreads over time</button>
+                <button class="pill" data-mode="mispriced">LLM &amp; model mispriced</button>
+              </div>
+            </header>
+            <div class="body">
+              <div class="chart-ctrl" id="sigSeriesCtrl">
+                <select class="ctrl-sel" id="sigSpreadSel" aria-label="Select spread series"></select>
+                <div class="pill-group" id="sigRangeBtns">
+                  <button class="pill" data-r="90">3M</button>
+                  <button class="pill" data-r="180">6M</button>
+                  <button class="pill active" data-r="365">1Y</button>
+                  <button class="pill" data-r="1095">3Y</button>
+                  <button class="pill" data-r="0">All</button>
+                </div>
+                <label style="font-size:11.5px;color:var(--ink-2);display:inline-flex;align-items:center;gap:4px;margin-left:auto;cursor:pointer">
+                  <input type="checkbox" id="sigBandsChk" checked> &plusmn;1.5&sigma; bands
+                </label>
+              </div>
+              <div class="chart-kpis" id="sigSpreadKpis"></div>
+              <div class="chart-box" id="sigSpreadChart"><div class="chart-tip" id="sigSpreadTip"></div></div>
+              <div id="sigMispricedWrap" hidden style="margin-top:12px">
+                <div style="display:flex;align-items:baseline;justify-content:space-between;margin-bottom:6px">
+                  <h3 style="margin:0">Macro &amp; index spreads stretched vs 1Y history (click to chart)</h3>
+                  <small class="muted" id="sigMisMeta"></small>
+                </div>
+                <div class="scroll" style="max-height:220px;overflow-y:auto"><table id="sigMacroMisTab"></table></div>
+                <h3 class="gap" style="margin-bottom:6px">Single-name BSM-Merton &amp; HYG Curve RV mispriced spreads</h3>
+                <div class="scroll" style="max-height:230px;overflow-y:auto"><table id="sigBondMisTab"></table></div>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
 
     <section id="alpha" hidden>
-      <p class="lede">Cross-sectional fixed-income alpha, YTW spread relative value, funding plumbing and ETF-implied rating migrations — all computed on real market, SEC XBRL and daily Rule 6c-11 ETF holdings data.</p>
+      <p class="lede">Cross-sectional fixed-income alpha, YTW spread relative value, funding plumbing (with 1W / 1M deltas), monthly rating-tier spread moves, and ETF-implied rating migrations — all computed on real market, SEC XBRL and daily Rule 6c-11 ETF holdings data.</p>
       <dl class="figures" id="fundingfigs"></dl>
+      <div class="panel primary">
+        <header>
+          <h2>Monthly credit spread changes by rating tier &amp; HY overall</h2>
+          <small id="ratChartMeta">ICE BofA OAS (bp) · hover for exact month-end levels &amp; MoM deltas</small>
+          <div class="actions pill-group" id="ratModeBtns">
+            <button class="pill active" data-m="mom">Monthly &Delta; (bp)</button>
+            <button class="pill" data-m="level">OAS level (bp)</button>
+          </div>
+        </header>
+        <div class="body">
+          <div class="chart-ctrl">
+            <div class="pill-group" id="ratTierPills"></div>
+            <div class="pill-group" id="ratRangeBtns" style="margin-left:auto">
+              <button class="pill" data-m="6">6M</button>
+              <button class="pill active" data-m="12">1Y</button>
+              <button class="pill" data-m="36">3Y</button>
+            </div>
+          </div>
+          <div class="chart-box" id="ratSpreadChart" style="min-height:270px"><div class="chart-tip" id="ratSpreadTip"></div></div>
+        </div>
+      </div>
       <div class="cols">
         <div class="panel"><header><h2>HY maturity term structure (iBonds 2027–2032)</h2><small>Weighted YTW, mod. duration &amp; median spread vs full UST curve</small></header>
           <div class="scroll"><table id="termtab"></table></div></div>
-        <div class="panel"><header><h2>ETF-implied rating tiers &amp; Fallen Angels</h2><small id="ratemeta">0-day lag across QLTA, LQDB, HYBB, FALN, ANGL, USHY, CLOA, BCLO, SRLN</small></header>
+        <div class="panel"><header><h2>ETF-implied rating tiers &amp; Fallen Angels</h2><small id="ratemeta">Daily ETF-implied tiers (subject to month-end index rebalances) across QLTA, LQDB, HYBB, FALN, ANGL, USHY, CLOA, BCLO, SRLN</small></header>
           <div class="scroll"><table id="ratetab"></table></div></div>
       </div>
       <div class="cols">
         <div class="panel"><header><h2>Black-Scholes-Merton (1974) structural credit</h2><small id="mertmeta">Coupled BSM Distance-to-Default &amp; implied spread vs bond YTW spreads</small></header>
           <div class="scroll"><table id="merttab"></table></div></div>
-        <div class="panel"><header><h2>Cheap HYG curve RV (net of 45 bp bid-ask)</h2><small id="rvmeta">Non-callable bonds vs sector · rating · duration median</small></header>
+        <div class="panel"><header><h2>Cheap HYG curve RV (net of 45 bp bid-ask)</h2><small id="rvmeta">Bonds not flagged as call-risk vs sector · rating · duration median</small></header>
           <div class="scroll"><table id="rvtab"></table></div></div>
       </div>
       <div class="cols">
@@ -389,14 +508,19 @@ const SER = {DGS1MO: "1M Treasury yield", DGS3MO: "3M Treasury yield", DGS6MO: "
   CDX_IG_5Y: "CDX IG 5Y spread (bp)", CDX_HY_PX: "CDX HY 5Y price", CDX_IG_VOL: "CDX IG volume ($mm/day)",
   CDX_HY_VOL: "CDX HY volume ($mm/day)", SNCDS_VOL: "Single-name CDS volume ($mm/day)",
   CDX_CASH_BASIS: "CDX IG minus cash IG OAS (bp)", CORR_SPX_IG_60: "S&P 500 vs IG OAS, 60d correlation",
+  CARRY_UST_2Y: "2Y UST carry vs Fed Funds %", CARRY_UST_10Y: "10Y UST carry vs Fed Funds %",
+  ROLL_2S5S: "2s5s belly roll-down slope %", ROLL_5S10S: "5s10s roll-down slope %",
+  ROLL_10S30S: "10s30s long-end slope %", UST_FLY_2_5_10: "2s5s10s butterfly curvature %",
   REG_FINREG: "Financial-regulation rules (count)"};
 const ser = id => SER[id] || id;
 const TRANSFORM = {level_z: "z-scored level", change: "change", change_z: "z-scored change"};
 const GATES = {is_significant_after_deflation: "In-sample t clears the trial-adjusted hurdle",
   walk_forward_holds: "In-sample anchored walk-forward holds up",
   oos_sample_size: "Enough holdout observations",
-  oos_same_sign: "Holdout correlation has the same sign", "oos_t_above_1.5": "Holdout t above 1.5",
-  oos_net_sharpe_positive: "Positive holdout net-of-cost Sharpe",
+  oos_same_sign: "Holdout correlation has the same sign",
+  "oos_t_above_1.5": "Holdout single-phase t above 1.5 (legacy)",
+  "oos_hac_t_above_1.5": "Holdout daily-tranched HAC t above 1.5",
+  oos_net_sharpe_positive: "Positive holdout tranched & MTM net Sharpe",
   not_redundant: "Not a duplicate of an approved or pending signal"};
 const AGENT = {anomaly: "#6b4c9a", knowledge: "#0e5e66", researcher: "#3e4c8a", evaluator: "#8c6410", evaluator_is: "#8c6410", briefer: "#2f7a4e", human: "#a23b33"};
 
@@ -425,12 +549,12 @@ const gateList = o => `<ul class="gates">${Object.entries(o.gates || {}).map(([k
 let TRIALS = [], filter = "all";
 const toast = m => { const t = $("#toast"); t.textContent = m; t.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("show"), 4000); };
 
-const PAGES = {overview: "Overview", trials: "Hypotheses", signals: "Signals and markets", alpha: "Alpha, RV and funding", credit: "Credit: issuers and funds", run: "Research runs", kg: "Knowledge graph"};
+const PAGES = {overview: "Overview", portfolio: "Portfolio & regimes", trials: "Hypotheses", signals: "Signals and markets", alpha: "Alpha, RV and funding", credit: "Credit: issuers and funds", run: "Research runs", kg: "Knowledge graph"};
 function show(t) {
   document.querySelectorAll(".rail button").forEach(x => x.setAttribute("aria-selected", x.dataset.t === t));
   document.querySelectorAll("main section").forEach(s => s.hidden = s.id !== t);
   $("#pagetitle").textContent = PAGES[t];
-  ({overview, run: runs, trials, kg, signals, alpha, credit})[t]();
+  ({overview, portfolio, run: runs, trials, kg, signals, alpha, credit})[t]();
 }
 document.querySelectorAll(".rail button").forEach(b => b.onclick = () => show(b.dataset.t));
 
@@ -449,8 +573,65 @@ async function context() {
   return {rs, done};
 }
 
+async function portfolio() {
+  context();
+  const p = await get("/api/portfolio");
+  const cur = p.regime?.current || {}, cp = p.composite_performance || {}, oos = cp.out_of_sample || {}, is_ = cp.in_sample || {};
+  const tc15 = cp.tc_sensitivity_oos?.["1.5x_tc_50bp_borrow"] || cp.tc_sensitivity_oos?.["1.5x_tc"] || {};
+  const tc2 = cp.tc_sensitivity_oos?.["2.0x_tc_50bp_borrow"] || cp.tc_sensitivity_oos?.["2.0x_tc"] || {};
+  $("#portfigs").innerHTML = [
+    ["Current macro regime", cur.composite || "–"],
+    ["IS composite Sharpe", is_.ann_sharpe != null ? `${plus(is_.ann_sharpe, 2)} (HAC ${n(is_.hac_t)})` : "–"],
+    ["OOS composite Sharpe (50bp bor.)", oos.ann_sharpe != null ? `${plus(oos.ann_sharpe, 2)} (HAC ${n(oos.hac_t)})` : "–"],
+    ["OOS Sharpe at 2× TC", tc2.ann_sharpe != null ? plus(tc2.ann_sharpe, 2) : "–"],
+    ["Diversification / Eff. N", `${n(cp.diversification_ratio_oos, 2)}× / ${n(cp.effective_n_bets, 1)}`],
+  ].map(([k, v]) => `<div><dt>${k}</dt><dd style="font-size:19px">${esc(v)}</dd></div>`).join("");
+  $("#blotmeta").textContent = `As of ${p.as_of || "–"} · Vol scale ${n(cp.latest_vol_scale, 2)}× · ${p.selected_sleeves_count || 0} orthogonal sleeves`;
+  $("#blottab").innerHTML = tbl(p.live_blotter || [], [
+    ["target", "Target"], ["instrument", "Instrument"], ["net_risk_weight_pct", "Net risk wt %", "num"], ["stance", "Stance"],
+  ], "No active macro sleeves.");
+  $("#regmeta").textContent = cur.days_in_regime ? `${cur.days_in_regime} trading days in ${cur.composite} · 2s10s ${n(cur.curve_2s10s_bp, 1)} bp · VIX ${n(cur.vix_lag, 1)}` : "";
+  $("#regtab").innerHTML = tbl(p.regime?.recent_transitions || [], [
+    ["date", "Date"], ["dimension", "Dimension"], ["from", "From"], ["to", "To"],
+  ], "No recent regime transitions.");
+  $("#slmeta").textContent = `${p.selected_sleeves_count || 0} selected from ${p.candidates_screened || 0} tradable candidates (max |corr_IS| < ${p.config?.max_is_corr})`;
+  $("#sltab").innerHTML = tbl(p.selected_sleeves || [], [
+    ["label", "Sleeve"], ["target", "Target"], ["is_mtm_sharpe", "IS SR", "num"], ["oos_mtm_sharpe", "OOS SR", "num"],
+    ["oos_mtm_2x_tc_sharpe", "2× TC SR", "num"], ["erc_weight_pct", "ERC wt %", "num"], ["live_tranched_pos", "Live pos", "num"], ["live_direction", "Expression"],
+  ], "No sleeves cleared IS qualification.");
+  const yrRows = (cp.annual_oos || []).map(r => ({...r, net_ret_bp: `${plus(r.net_ret_bp, 1)} bp`}));
+  $("#tcmeta").textContent = `1.0× TC SR ${plus(oos.ann_sharpe, 2)} · 1.5× TC ${plus(tc15.ann_sharpe, 2)} · 2.0× TC ${plus(tc2.ann_sharpe, 2)} · MDD ${n(oos.mdd_bp, 1)} bp`;
+  $("#portyrtab").innerHTML = tbl(yrRows, [
+    ["year", "Year", "num"], ["days", "Days", "num"], ["net_ret_bp", "Net return", "num"], ["ann_sharpe", "Sharpe", "num"], ["mdd_bp", "MDD bp", "num"],
+  ], "No OOS calendar history.");
+  const cs = p.cross_sectional_credit_sleeve || {};
+  const csRows = [
+    ...(cs.long_credit_candidates || []).map(r => ({side: "LONG", ticker: r.ticker, src: r.source, spread: r.bond_spread_bp, risk: r.value_trap_risk})),
+    ...(cs.short_credit_hedges || []).map(r => ({side: "HEDGE/SHORT", ticker: r.ticker, src: r.source, spread: r.bond_spread_bp, risk: r.value_trap_risk})),
+  ];
+  $("#csmeta").textContent = `${(cs.long_credit_candidates || []).length} vetted longs · ${(cs.short_credit_hedges || []).length} bearish hedges · ${(cs.blocked_by_value_trap || []).length} blocked by Value-Trap Audit`;
+  $("#cstab").innerHTML = tbl(csRows, [
+    ["side", "Side"], ["ticker", "Ticker"], ["src", "Model"], ["spread", "Bond bp", "num"], ["risk", "Trap risk"],
+  ], "Run cross-sectional ingest.");
+  const cd = await get("/api/credit-desk?limit=12");
+  const tmt = cd.tmt_refi_rv || {}, es = cd.tmt_refi_event_study?.by_cohort || {};
+  const pf = es.positive_fcf_leveraged_tmt || {}, nf = es.negative_fcf_tmt || {};
+  $("#tmtmeta").textContent = `${tmt.tmt_issuers_scored || 0} TMT issuers · 8-K 60d post-refi: +FCF ${plus(pf.mean_post_60d_pct, 1)}% vs -FCF ${plus(nf.mean_post_60d_pct, 1)}%`;
+  $("#tmttab").innerHTML = tbl((tmt.issuers || []).slice(0, 10), [
+    ["refi_stage", "Stage"], ["ticker", "Ticker"], ["median_spread_bp", "Spd bp", "num"],
+    ["rv_residual_bp", "RV bp", "num"], ["net_leverage", "Lev", "num"], ["ltm_fcf_mm", "FCF $m", "num"],
+    ["wall_24m_pct", "24m wall%", "num"], ["value_trap_risk", "Trap"],
+  ], "Run TMT XBRL & 8-K ingest.");
+  const cc = cd.single_name_curves || {};
+  $("#ccmeta").textContent = `${cc.issuers_with_curves || 0} issuers with multi-bond curves (as of ${cc.as_of || "–"})`;
+  $("#cctab").innerHTML = tbl((cc.steepest_front_end_roll || []).slice(0, 10), [
+    ["ticker", "Ticker"], ["issuer", "Issuer"], ["s_1s3s_bp", "1s3s", "num"], ["s_2s5s_bp", "2s5s", "num"],
+    ["s_5s10s_bp", "5s10s", "num"], ["best_roll_segment", "Best"], ["best_carry_roll_bp_yr", "C+R bp/y", "num"],
+  ], "No single-name curves.");
+}
+
 async function overview() {
-  const [{rs, done}, tr] = await Promise.all([context(), loadTrials()]);
+  const [{rs, done}, tr, mem] = await Promise.all([context(), loadTrials(), get("/api/memos?status=pending_approval")]);
   const pend = TRIALS.filter(t => t.status === "pending_approval");
   $("#qcount").textContent = pend.length ? `${pend.length} passed the evaluator and need a named reviewer` : "";
   $("#queue").innerHTML = pend.length ? pend.map(t => {
@@ -464,6 +645,25 @@ async function overview() {
       <button class="btn solid" data-review="${t.id}">Review #${t.id}</button></li>`;
   }).join("") : `<li class="empty">Nothing is waiting for review. New hypotheses appear here when they pass the evaluator.</li>`;
   $("#queue").querySelectorAll("[data-review]").forEach(b => b.onclick = () => openReview(+b.dataset.review));
+
+  const pMemos = (mem.memos || []).filter(m => m.status === "pending_approval");
+  $("#memocount").textContent = pMemos.length ? `${pMemos.length} exploratory / prospective trade memos queued for PM review` : "No pending trade memos";
+  $("#memoqueue").innerHTML = pMemos.length ? pMemos.map(m => {
+    const pc = m.proof_card || {};
+    const legs = Array.isArray(m.legs) ? m.legs.map(l => `${l.side || l.direction || ""} ${l.instrument || l.cusip || l.ticker || l.leg || ""}`).join(" · ") : "";
+    const meta = [pc.oos_sharpe != null ? `OOS SR ${plus(pc.oos_sharpe, 2)}` : "", pc.hac_t != null ? `HAC ${plus(pc.hac_t, 2)}` : "", legs].filter(Boolean).join(" · ");
+    const arch = (m.proof_card && m.proof_card.archetype) || (m.title && /^\[([^\]]+)\]/.exec(m.title)?.[1]) || "MEMO";
+    return `<li><span class="num-id" style="font-size:15px">#${m.id}</span>
+      <div><div class="what"><span class="arch-tag">${esc(String(arch).replace(/_/g, " "))}</span>${esc(m.title)}</div>
+        ${meta ? `<div class="why">${esc(meta.slice(0, 180))}</div>` : ""}</div>
+      <div style="display:flex;gap:6px">
+        <button class="btn solid" data-mrev="${m.id}">Review</button>
+      </div></li>`;
+  }).join("") : `<li class="empty">No pending trade memos. Run <code>python3 -m agentos recommendations --sync</code>.</li>`;
+  $("#memoqueue").querySelectorAll("[data-mrev]").forEach(b => {
+    const m = pMemos.find(x => x.id === +b.dataset.mrev);
+    if (m) b.onclick = () => openMemoReview(m);
+  });
 
   const by = s => TRIALS.filter(t => t.status === s).length;
   const hurdle = Math.max(0, ...TRIALS.map(t => t.oos_stats?.hurdle_t || 0));
@@ -514,10 +714,10 @@ async function trials() {
   $("#trialtab").querySelectorAll("[data-review]").forEach(b => b.onclick = () => openReview(+b.dataset.review));
 }
 
-let reviewing = null, decision = null;
+let reviewing = null, reviewingKind = "trial", decision = null;
 function openReview(id) {
   const t = TRIALS.find(x => x.id === id); if (!t) return;
-  reviewing = t;
+  reviewing = t; reviewingKind = "trial";
   const o = t.oos_stats || {}, st = (k, s) => s ? `<span>${k}</span><span>IC ${n(s.ic, 3)}</span><span>t ${n(s.t)}</span><span>${s.n} periods, ${esc(s.start)} to ${esc(s.end)}</span>` : "";
   $("#rv-title").textContent = `Review hypothesis #${t.id}`;
   $("#rv-sub").innerHTML = specLine(t.spec);
@@ -529,6 +729,20 @@ function openReview(id) {
   $("#rv-name").value = localStorage.getItem("reviewer") || "";
   $("#rv-note").value = "";
   setDecision(failedGates(o).length ? "reject" : "approve");
+  $("#review").showModal();
+}
+function openMemoReview(m) {
+  reviewing = m; reviewingKind = "memo";
+  $("#rv-title").textContent = `Review trade memo #${m.id}`;
+  $("#rv-sub").textContent = `${(m.archetype || "").replace(/_/g, " ")} — ${m.title || ""}`;
+  const legsHtml = Array.isArray(m.legs) && m.legs.length
+    ? `<table><thead><tr><th>Leg</th><th>Instrument</th><th>Details</th></tr></thead><tbody>${m.legs.map(l => `<tr><td>${esc(l.side || l.direction || "–")}</td><td><code>${esc(l.instrument || l.cusip || l.ticker || "–")}</code></td><td>${esc(JSON.stringify(l).slice(0, 160))}</td></tr>`).join("")}</tbody></table>`
+    : `<p class="muted">No structured legs.</p>`;
+  $("#rv-body").innerHTML = `<div><h3>Trade structure / legs</h3>${legsHtml}</div>
+    <div><h3>Thesis &amp; proof card</h3><pre style="white-space:pre-wrap;font:12px var(--code);background:#f8faf9;padding:10px;border-radius:4px;border:1px solid var(--rule-2);margin:0">${esc(JSON.stringify({thesis: m.thesis, entry_exit: m.entry_exit, proof_card: m.proof_card, kill_criteria: m.kill_criteria}, null, 2))}</pre></div>`;
+  $("#rv-name").value = localStorage.getItem("reviewer") || "";
+  $("#rv-note").value = "";
+  setDecision("approve");
   $("#review").showModal();
 }
 function setDecision(d) {
@@ -544,12 +758,13 @@ $("#rv-form").onsubmit = async e => {
   e.preventDefault();
   const reviewer = $("#rv-name").value.trim(), note = $("#rv-note").value.trim();
   localStorage.setItem("reviewer", reviewer);
-  const r = await fetch(`/api/trials/${reviewing.id}/review`, {method: "POST", headers: {"Content-Type": "application/json"},
+  const url = reviewingKind === "memo" ? `/api/memos/${reviewing.id}/review` : `/api/trials/${reviewing.id}/review`;
+  const r = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json"},
     body: JSON.stringify({reviewer, decision, note})});
   const j = await r.json();
   if (!r.ok) { toast(`Not saved: ${j.detail}`); return; }
   $("#review").close();
-  toast(`${decision === "approve" ? "Approved" : "Rejected"} #${reviewing.id}. Recorded under ${reviewer}.`);
+  toast(`${decision === "approve" ? "Approved" : "Rejected"} ${reviewingKind === "memo" ? "memo" : "hypothesis"} #${reviewing.id}. Recorded under ${reviewer}.`);
   show(document.querySelector(".rail button[aria-selected=true]").dataset.t);
 };
 
@@ -632,13 +847,100 @@ function info(d, links) {
 
 const zbar = z => {
   if (z == null) return "";
-  const w = Math.min(Math.abs(z), 3) / 3 * 40;
-  return `<svg width="84" height="10" aria-hidden="true" style="vertical-align:middle;margin-left:8px"><line x1="42" x2="42" y1="0" y2="10" stroke="var(--rule)"/>
-    <rect x="${z < 0 ? 42 - w : 42}" y="2" width="${w}" height="6" fill="${Math.abs(z) >= 2 ? "var(--teal)" : "var(--neutral)"}"/></svg>`;
+  const w = Math.min(Math.abs(z), 3) / 3 * 26;
+  return `<svg width="56" height="10" aria-hidden="true" style="vertical-align:middle;margin-left:5px"><line x1="28" x2="28" y1="0" y2="10" stroke="var(--rule)"/>
+    <rect x="${z < 0 ? 28 - w : 28}" y="2" width="${w}" height="6" fill="${Math.abs(z) >= 2 ? "var(--teal)" : "var(--neutral)"}"/></svg>`;
 };
+let SPREADS_CACHE = null;
+async function getSpreadsAnalytics() {
+  if (!SPREADS_CACHE) SPREADS_CACHE = await get("/api/spreads-analytics");
+  return SPREADS_CACHE;
+}
+
+let sigState = {mode: "series", sid: "BAMLH0A0HYM2", rangeDays: 365, showBands: true};
+function renderSigSpreadChart(sa) {
+  const s = sa.series?.[sigState.sid] || Object.values(sa.series || {})[0];
+  const box = $("#sigSpreadChart"), tip = $("#sigSpreadTip");
+  if (!s || !s.points?.length) { box.innerHTML = `<p class="muted">No history available.</p>`; return; }
+  const ptsAll = s.points;
+  const lastDt = new Date(ptsAll[ptsAll.length - 1].date + "T00:00:00");
+  const pts = sigState.rangeDays > 0
+    ? ptsAll.filter(p => (lastDt - new Date(p.date + "T00:00:00")) / 86400000 <= sigState.rangeDays)
+    : ptsAll;
+  const u = s.unit === "$mm" ? "$mm" : "bp";
+  const fmtV = v => v == null ? "–" : (u === "$mm" ? `$${n(v, 0)}mm` : `${n(v, 1)} bp`);
+  const fmtD = v => v == null ? "–" : (u === "$mm" ? `${plus(v, 0)}mm` : `${plus(v, 1)} bp`);
+  const zCls = s.z_1y != null && Math.abs(s.z_1y) >= 1.5 ? (s.z_1y > 0 ? "neg" : "pos") : "";
+  $("#sigSpreadKpis").innerHTML = [
+    `<span>Last (${esc(s.as_of)}): <b>${fmtV(s.last)}</b></span>`,
+    `<span>1W &Delta;: <b>${fmtD(s.chg_1w)}</b></span>`,
+    `<span>1M &Delta;: <b>${fmtD(s.chg_1m)}</b></span>`,
+    `<span>1Y Mean: <b>${fmtV(s.mean_1y)}</b></span>`,
+    `<span>z (1Y): <b class="${zCls}">${plus(s.z_1y, 2)}&sigma;</b></span>`,
+  ].join("");
+
+  const W = Math.max(380, box.clientWidth || 460), H = 235;
+  const M = {t: 14, r: 16, b: 28, l: 48};
+  d3.select(box).selectAll("svg").remove();
+  const svg = d3.select(box).insert("svg", ":first-child").attr("viewBox", `0 0 ${W} ${H}`).attr("height", H);
+  const dates = pts.map(p => new Date(p.date + "T00:00:00"));
+  const vals = pts.flatMap(p => sigState.showBands && p.hi != null ? [p.v, p.hi, p.lo] : [p.v]);
+  const x = d3.scaleTime().domain(d3.extent(dates)).range([M.l, W - M.r]);
+  const yPad = (d3.max(vals) - d3.min(vals)) * 0.08 || 5;
+  const y = d3.scaleLinear().domain([d3.min(vals) - yPad, d3.max(vals) + yPad]).nice().range([H - M.b, M.t]);
+
+  svg.append("g").attr("transform", `translate(0,${H - M.b})`).call(d3.axisBottom(x).ticks(5).tickSizeOuter(0))
+    .call(g => g.selectAll("text").style("font-size", "10.5px").style("fill", "#64748b"))
+    .call(g => g.select(".domain").attr("stroke", "#cbd5e1"));
+  svg.append("g").attr("transform", `translate(${M.l},0)`).call(d3.axisLeft(y).ticks(5).tickSize(-(W - M.l - M.r)))
+    .call(g => g.selectAll("line").attr("stroke", "#e7ebed"))
+    .call(g => g.selectAll("text").style("font-size", "10.5px").style("fill", "#64748b"))
+    .call(g => g.select(".domain").remove());
+
+  if (sigState.showBands) {
+    const bandPts = pts.filter(p => p.hi != null && p.lo != null);
+    if (bandPts.length > 2) {
+      const area = d3.area().x(p => x(new Date(p.date + "T00:00:00"))).y0(p => y(p.lo)).y1(p => y(p.hi));
+      svg.append("path").datum(bandPts).attr("fill", "#0e5e66").attr("opacity", 0.09).attr("d", area);
+      const meanLine = d3.line().x(p => x(new Date(p.date + "T00:00:00"))).y(p => y(p.mean));
+      svg.append("path").datum(bandPts).attr("fill", "none").attr("stroke", "#64748b").attr("stroke-dasharray", "3,3").attr("stroke-width", 1.1).attr("d", meanLine);
+    }
+  }
+  const line = d3.line().x(p => x(new Date(p.date + "T00:00:00"))).y(p => y(p.v));
+  svg.append("path").datum(pts).attr("fill", "none").attr("stroke", "#0e5e66").attr("stroke-width", 2).attr("d", line);
+
+  // Highlight mispriced points (|z| >= 1.5)
+  const stretched = pts.filter(p => p.z != null && Math.abs(p.z) >= 1.5);
+  svg.append("g").selectAll("circle").data(stretched).join("circle")
+    .attr("cx", p => x(new Date(p.date + "T00:00:00"))).attr("cy", p => y(p.v)).attr("r", 2.4)
+    .attr("fill", p => p.z > 0 ? "#a23b33" : "#2f7a4e").attr("opacity", 0.75);
+
+  const vline = svg.append("line").attr("y1", M.t).attr("y2", H - M.b).attr("stroke", "#94a3b8").attr("stroke-dasharray", "2,2").style("display", "none");
+  const dot = svg.append("circle").attr("r", 4).attr("fill", "#0e5e66").attr("stroke", "#fff").attr("stroke-width", 1.5).style("display", "none");
+  const bisect = d3.bisector(p => new Date(p.date + "T00:00:00")).left;
+  svg.append("rect").attr("x", M.l).attr("y", M.t).attr("width", W - M.l - M.r).attr("height", H - M.t - M.b)
+    .attr("fill", "transparent").style("cursor", "crosshair")
+    .on("mousemove", ev => {
+      const [mx] = d3.pointer(ev);
+      const dt = x.invert(mx);
+      let idx = bisect(pts, dt, 1);
+      if (idx >= pts.length) idx = pts.length - 1;
+      const p0 = pts[idx - 1], p1 = pts[idx];
+      const p = (p0 && (dt - new Date(p0.date + "T00:00:00") < new Date(p1.date + "T00:00:00") - dt)) ? p0 : p1;
+      const px = x(new Date(p.date + "T00:00:00")), py = y(p.v);
+      vline.attr("x1", px).attr("x2", px).style("display", null);
+      dot.attr("cx", px).attr("cy", py).style("display", null);
+      tip.style.display = "block";
+      tip.style.left = `${Math.min(W - 190, Math.max(8, px + 10))}px`;
+      tip.style.top = `${Math.max(4, py - 56)}px`;
+      tip.innerHTML = `<b>${esc(s.label)}</b><br>${esc(p.date)}<br>Level: <b>${fmtV(p.v)}</b>${p.mean != null ? `<br>1Y Mean: ${fmtV(p.mean)}` : ""}${p.z != null ? `<br>z-score: <b>${plus(p.z, 2)}&sigma;</b>` : ""}`;
+    })
+    .on("mouseleave", () => { vline.style("display", "none"); dot.style("display", "none"); tip.style.display = "none"; });
+}
+
 async function signals() {
   context();
-  const [s, led] = await Promise.all([get("/api/signals"), get("/api/ledger?limit=25")]);
+  const [s, led, sa] = await Promise.all([get("/api/signals"), get("/api/ledger?limit=25"), getSpreadsAnalytics()]);
   $("#sigtab").innerHTML = `<thead><tr><th>#</th><th>Hypothesis</th><th>Status</th><th class="num">Signal today (z vs history)</th><th>What it implies</th><th>Trade idea</th><th class="num">Holdout IC</th><th class="num">Holdout spread (bp)</th></tr></thead><tbody>` +
     (s.signals.length ? s.signals.map(x => `<tr><td class="id">${x.trial_id}</td><td class="spec">${specLine(x.spec)}</td><td>${status(x.status)}</td>
       <td class="num">${plus(x.signal_z_hist, 2)}${zbar(x.signal_z_hist)}</td><td>${esc(String(x.implied || "").replace(/^(\w+)/, m => ser(m)).replace(/(\d+)bd/, "$1 business days"))}</td>
@@ -650,13 +952,62 @@ async function signals() {
     [["date", "Date"], ["trial_id", "Trial #", "num"], ["target", "Target"], ["dir", "Pos"],
      ["signal_z", "Signal z", "num"], ["target_level", "Entry lvl", "num"], ["net_ret_bp", "Realized net bp", "num"], ["status", "Status"]],
     "No forward live calls logged yet. Run `python3 -m agentos ledger`.");
-  $("#mkttab").innerHTML = `<thead><tr><th>Series</th><th class="num">Last</th><th class="num">20-day change</th><th class="num">z vs 1 year</th></tr></thead><tbody>` +
-    Object.entries(s.market).map(([k, v]) => `<tr><td>${esc(ser(k))} <span class="muted">${esc(k)}</span></td><td class="num">${n(v.last)}</td>
-      <td class="num">${v.chg_20d_pts != null ? `${plus(v.chg_20d_pts, 2)} pts` : v.chg_20d != null ? plus(v.chg_20d, 2) : `${plus(v.chg_20d_bp)} bp`}</td><td class="num">${plus(v.z_1y, 2)}${zbar(v.z_1y)}</td></tr>`).join("") + "</tbody>";
+  const chartable = new Set(Object.keys(sa.series || {}));
+  $("#mkttab").innerHTML = `<thead><tr><th>Series</th><th class="num">Last</th><th class="num">20d chg</th><th class="num">z vs 1y</th></tr></thead><tbody>` +
+    Object.entries(s.market).map(([k, v]) => `<tr class="${chartable.has(k) ? "clickable-row" : ""}" data-sid="${esc(k)}"><td style="white-space:normal;word-break:break-word">${esc(ser(k))} <span class="muted" style="font-size:11px">${esc(k)}</span></td><td class="num">${n(v.last)}</td>
+      <td class="num">${v.chg_20d_pts != null ? `${plus(v.chg_20d_pts, 2)} pts` : v.chg_20d != null ? plus(v.chg_20d, 2) : `${plus(v.chg_20d_bp)} bp`}</td><td class="num" style="white-space:nowrap">${plus(v.z_1y, 2)}${zbar(v.z_1y)}</td></tr>`).join("") + "</tbody>";
+  $("#mkttab").querySelectorAll("tr.clickable-row").forEach(tr => {
+    tr.onclick = () => {
+      sigState.sid = tr.dataset.sid;
+      $("#sigSpreadSel").value = sigState.sid;
+      renderSigSpreadChart(sa);
+    };
+  });
   const th = Object.entries(s.theme_pressure_14d).sort((a, b) => (b[1].negative - b[1].positive) - (a[1].negative - a[1].positive));
   $("#themetab").innerHTML = `<thead><tr><th>Theme</th><th class="num">Credit-positive</th><th class="num">Credit-negative</th><th class="num">Neutral</th></tr></thead><tbody>` +
     (th.length ? th.map(([k, v]) => `<tr><td>${esc(k.replace("theme:", "").replace(/_/g, " "))}</td><td class="num pos">${v.positive}</td><td class="num neg">${v.negative}</td><td class="num muted">${v.neutral}</td></tr>`).join("")
       : `<tr><td colspan="4" class="empty">No typed news events in the last 14 days.</td></tr>`) + "</tbody>";
+
+  // Populate Interactive Spreads & Mispriced Dislocations panel
+  const sel = $("#sigSpreadSel");
+  sel.innerHTML = Object.values(sa.series || {}).map(x => `<option value="${esc(x.sid)}">${esc(x.label)}</option>`).join("");
+  if (sa.series?.[sigState.sid]) sel.value = sigState.sid;
+  sel.onchange = () => { sigState.sid = sel.value; renderSigSpreadChart(sa); };
+  $("#sigBandsChk").checked = sigState.showBands;
+  $("#sigBandsChk").onchange = () => { sigState.showBands = $("#sigBandsChk").checked; renderSigSpreadChart(sa); };
+  $("#sigRangeBtns").querySelectorAll("button").forEach(b => {
+    b.classList.toggle("active", +b.dataset.r === sigState.rangeDays);
+    b.onclick = () => {
+      sigState.rangeDays = +b.dataset.r;
+      $("#sigRangeBtns").querySelectorAll("button").forEach(x => x.classList.toggle("active", x === b));
+      renderSigSpreadChart(sa);
+    };
+  });
+  const applySigMode = m => {
+    sigState.mode = m;
+    $("#sigChartMode").querySelectorAll("button").forEach(x => x.classList.toggle("active", x.dataset.mode === m));
+    $("#sigMispricedWrap").hidden = (m !== "mispriced");
+    renderSigSpreadChart(sa);
+  };
+  $("#sigChartMode").querySelectorAll("button").forEach(b => b.onclick = () => applySigMode(b.dataset.mode));
+
+  const macMis = sa.macro_mispriced || [];
+  $("#sigMisMeta").textContent = `${macMis.length} index spreads with |z| ≥ 1.0σ`;
+  $("#sigMacroMisTab").innerHTML = `<thead><tr><th>Spread</th><th class="num">Lvl</th><th class="num">1Y Fair</th><th class="num">Gap</th><th class="num">z</th><th>Stance</th></tr></thead><tbody>` +
+    (macMis.length ? macMis.map(r => `<tr class="clickable-row" data-msid="${esc(r.sid)}"><td>${esc(r.name)}</td><td class="num">${n(r.level_bp, 1)}</td><td class="num">${n(r.fair_bp, 1)}</td><td class="num">${signed(r.gap_bp, 1)}</td><td class="num"><b>${plus(r.z_1y, 2)}</b></td><td>${esc(r.stance)}</td></tr>`).join("")
+      : `<tr><td colspan="6" class="empty">No macro spreads currently beyond ±1.0σ.</td></tr>`) + "</tbody>";
+  $("#sigMacroMisTab").querySelectorAll("tr.clickable-row").forEach(tr => {
+    tr.onclick = () => { sigState.sid = tr.dataset.msid; $("#sigSpreadSel").value = sigState.sid; renderSigSpreadChart(sa); };
+  });
+
+  const bMis = sa.bond_mispriced || [];
+  $("#sigBondMisTab").innerHTML = `<thead><tr><th>Source</th><th>Issuer / CUSIP</th><th class="num">Bond bp</th><th class="num">Fair bp</th><th class="num">Gap bp</th><th>Signal</th></tr></thead><tbody>` +
+    (bMis.length ? bMis.map(r => `<tr class="clickable-row" data-tk="${esc(r.ticker || "")}"><td><span class="muted">${esc(r.source)}</span></td><td><b>${esc(r.ticker || "")}</b> <span class="muted">${esc((r.name || "").slice(0, 26))}</span></td><td class="num">${n(r.bond_bp, 1)}</td><td class="num">${n(r.fair_bp, 1)}</td><td class="num">${signed(r.gap_bp, 1)}</td><td>${esc(r.stance)}</td></tr>`).join("")
+      : `<tr><td colspan="6" class="empty">No single-name mispricings loaded.</td></tr>`) + "</tbody>";
+  $("#sigBondMisTab").querySelectorAll("tr.clickable-row").forEach(tr => {
+    tr.onclick = () => { if (!tr.dataset.tk) return; show("credit"); $("#isq").value = tr.dataset.tk; lookup(); };
+  });
+  applySigMode(sigState.mode);
 }
 
 const tbl = (rows, cols, empty = "Nothing yet.") => `<thead><tr>${cols.map(([k, l, c]) => `<th class="${c || ""}">${esc(l)}</th>`).join("")}</tr></thead><tbody>` +
@@ -691,45 +1042,194 @@ async function positioning() {
     ...p.biggest_adds_vs_benchmark.map(r => ({...r, side: "Added vs benchmark"})), ...p.biggest_cuts_vs_benchmark.map(r => ({...r, side: "Cut vs benchmark"}))];
   $("#postab").innerHTML = tbl(rows, [["side", ""], ["issuer", "Issuer"], ["active_weight_pct", "Active weight %", "num"], ["change_pct", "Quarter change, pts", "num"]]);
 }
+const RAT_COLORS = {
+  BAMLH0A0HYM2: "#0e5e66",
+  BAMLH0A1HYBB: "#2b8a93",
+  BAMLH0A2HYB: "#b07d2b",
+  BAMLH0A3HYC: "#a23b33",
+  BAMLC0A0CM: "#3e4c8a",
+  BAMLC0A4CBBB: "#6b4c9a",
+  BAMLC0A3CA: "#64748b",
+};
+let ratState = {mode: "mom", months: 12, active: new Set(["BAMLH0A0HYM2", "BAMLH0A1HYBB", "BAMLH0A2HYB", "BAMLC0A0CM", "BAMLC0A4CBBB"])};
+
+function renderRatingSpreadChart(sa) {
+  const box = $("#ratSpreadChart"), tip = $("#ratSpreadTip");
+  const allMonths = (sa.months || []).slice(-(ratState.months + 1));
+  const showMonths = ratState.mode === "mom" ? allMonths.slice(1) : allMonths.slice(-ratState.months);
+  const activeSids = Object.keys(sa.monthly_by_rating || {}).filter(sid => ratState.active.has(sid));
+  if (!showMonths.length || !activeSids.length) {
+    d3.select(box).selectAll("svg").remove();
+    return;
+  }
+  const bySid = {};
+  for (const sid of activeSids) {
+    const mp = new Map((sa.monthly_by_rating[sid].points || []).map(p => [p.month, p]));
+    bySid[sid] = showMonths.map(m => ({month: m, ...(mp.get(m) || {level_bp: null, mom_bp: null})}));
+  }
+  const W = Math.max(580, box.clientWidth || 920), H = 265;
+  const M = {t: 14, r: 20, b: 34, l: 54};
+  d3.select(box).selectAll("svg").remove();
+  const svg = d3.select(box).insert("svg", ":first-child").attr("viewBox", `0 0 ${W} ${H}`).attr("height", H);
+
+  const vals = activeSids.flatMap(sid => bySid[sid].map(p => ratState.mode === "mom" ? p.mom_bp : p.level_bp)).filter(v => v != null);
+  const yMin = ratState.mode === "mom" ? Math.min(0, d3.min(vals)) : Math.max(0, d3.min(vals) * 0.9);
+  const yMax = ratState.mode === "mom" ? Math.max(0, d3.max(vals)) : d3.max(vals) * 1.06;
+  const x0 = d3.scaleBand().domain(showMonths).range([M.l, W - M.r]).padding(0.18);
+  const y = d3.scaleLinear().domain([yMin, yMax]).nice().range([H - M.b, M.t]);
+
+  const tickStep = showMonths.length > 18 ? 3 : showMonths.length > 12 ? 2 : 1;
+  svg.append("g").attr("transform", `translate(0,${H - M.b})`)
+    .call(d3.axisBottom(x0).tickValues(showMonths.filter((_, i) => i % tickStep === 0)).tickSizeOuter(0))
+    .call(g => g.selectAll("text").style("font-size", "10.5px").style("fill", "#64748b"))
+    .call(g => g.select(".domain").attr("stroke", "#cbd5e1"));
+  svg.append("g").attr("transform", `translate(${M.l},0)`)
+    .call(d3.axisLeft(y).ticks(6).tickSize(-(W - M.l - M.r)).tickFormat(d => `${d > 0 && ratState.mode === "mom" ? "+" : ""}${d} bp`))
+    .call(g => g.selectAll("line").attr("stroke", "#e7ebed"))
+    .call(g => g.selectAll("text").style("font-size", "10.5px").style("fill", "#64748b"))
+    .call(g => g.select(".domain").remove());
+
+  if (ratState.mode === "mom") {
+    svg.append("line").attr("x1", M.l).attr("x2", W - M.r).attr("y1", y(0)).attr("y2", y(0)).attr("stroke", "#475569").attr("stroke-width", 1);
+    const x1 = d3.scaleBand().domain(activeSids).range([0, x0.bandwidth()]).padding(0.08);
+    for (const sid of activeSids) {
+      svg.append("g").selectAll("rect").data(bySid[sid].filter(d => d.mom_bp != null)).join("rect")
+        .attr("x", d => x0(d.month) + x1(sid))
+        .attr("y", d => d.mom_bp >= 0 ? y(d.mom_bp) : y(0))
+        .attr("width", Math.max(2, x1.bandwidth()))
+        .attr("height", d => Math.max(1, Math.abs(y(d.mom_bp) - y(0))))
+        .attr("fill", RAT_COLORS[sid] || "#0e5e66").attr("opacity", sid === "BAMLH0A0HYM2" ? 0.95 : 0.82);
+    }
+  } else {
+    for (const sid of activeSids) {
+      const line = d3.line().defined(d => d.level_bp != null).x(d => x0(d.month) + x0.bandwidth() / 2).y(d => y(d.level_bp));
+      svg.append("path").datum(bySid[sid]).attr("fill", "none")
+        .attr("stroke", RAT_COLORS[sid] || "#0e5e66").attr("stroke-width", sid === "BAMLH0A0HYM2" ? 2.6 : 1.7).attr("d", line);
+      svg.append("g").selectAll("circle").data(bySid[sid].filter(d => d.level_bp != null)).join("circle")
+        .attr("cx", d => x0(d.month) + x0.bandwidth() / 2).attr("cy", d => y(d.level_bp)).attr("r", sid === "BAMLH0A0HYM2" ? 3 : 2.1)
+        .attr("fill", RAT_COLORS[sid] || "#0e5e66");
+    }
+  }
+
+  // Hover bands per month
+  const hoverBand = svg.append("rect").attr("y", M.t).attr("height", H - M.t - M.b).attr("fill", "#0e5e66").attr("opacity", 0.06).style("display", "none");
+  svg.append("g").selectAll("rect").data(showMonths).join("rect")
+    .attr("x", m => x0(m)).attr("y", M.t).attr("width", x0.bandwidth()).attr("height", H - M.t - M.b)
+    .attr("fill", "transparent").style("cursor", "crosshair")
+    .on("mousemove", (ev, m) => {
+      hoverBand.attr("x", x0(m)).attr("width", x0.bandwidth()).style("display", null);
+      const rows = activeSids.map(sid => {
+        const pt = bySid[sid].find(d => d.month === m) || {};
+        const lbl = sa.monthly_by_rating[sid].label;
+        return `<div style="display:flex;justify-content:space-between;gap:12px"><span><i style="display:inline-block;width:7px;height:7px;border-radius:50%;background:${RAT_COLORS[sid]};margin-right:5px"></i>${esc(lbl)}</span><span><b>${pt.level_bp != null ? n(pt.level_bp, 0) + "bp" : "–"}</b> (${pt.mom_bp != null ? plus(pt.mom_bp, 0) + "bp" : "–"})</span></div>`;
+      }).join("");
+      tip.style.display = "block";
+      const cx = x0(m) + x0.bandwidth() / 2;
+      tip.style.left = `${Math.min(W - 255, Math.max(8, cx + 10))}px`;
+      tip.style.top = `12px`;
+      tip.innerHTML = `<div style="font-weight:700;margin-bottom:4px;border-bottom:1px solid rgba(255,255,255,.2);padding-bottom:3px">${esc(m)} · Level (MoM &Delta;)</div>${rows}`;
+    })
+    .on("mouseleave", () => { hoverBand.style("display", "none"); tip.style.display = "none"; });
+}
+
+function deltaBadge(label, val, unit = "bp", dec = 1, invertColor = false) {
+  if (val == null) return `<span class="delta-pill neu">${label}: –</span>`;
+  const cls = val === 0 ? "neu" : ((val > 0) !== invertColor ? "up" : "dn");
+  const txt = unit === "$mm" ? `${plus(val, 0)}mm` : `${plus(val, dec)} ${unit}`;
+  return `<span class="delta-pill ${cls}">${label}: ${txt}</span>`;
+}
+
 async function alpha() {
   context();
-  const [fn, tm, rt, mt, rv, lv, ni] = await Promise.all([
+  const [fn, tm, rt, mt, rv, lv, ni, sa] = await Promise.all([
     get("/api/credit/funding"), get("/api/credit/hy_term"), get("/api/credit/ratings"),
     get("/api/credit/merton"), get("/api/credit/curve_rv?fund=HYG"),
     get("/api/credit/fundamentals?query=HY"), get("/api/credit/new_issues"),
+    getSpreadsAnalytics(),
   ]);
   const f = fn.funding || {}, sw = fn.sofr_swap_spreads_bp || {}, pd = fn.primary_dealer_inventory_mm || {};
-  $("#fundingfigs").innerHTML = [
-    ["SOFR overnight", f.SOFR ? `${n(f.SOFR.value, 2)}%` : "–"],
-    ["SOFR p99–p01 dispersion", f.SOFR_DISPERSION ? `${n(f.SOFR_DISPERSION.value, 1)} bp` : "–"],
-    ["10Y SOFR swap spread", sw.SOFR_SPREAD_10Y ? `${n(sw.SOFR_SPREAD_10Y.value, 1)} bp` : "–"],
-    ["30Y SOFR swap spread", sw.SOFR_SPREAD_30Y ? `${n(sw.SOFR_SPREAD_30Y.value, 1)} bp` : "–"],
-    ["Primary Dealer HY inv.", pd.PD_HY_CORP ? `$${n(pd.PD_HY_CORP.value, 0)}mm` : "–"],
-  ].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
-  $("#termtab").innerHTML = tbl(tm.ladder || [], [["fund", "ETF"], ["maturity_year", "Maturity", "num"],
-    ["bonds", "Bonds", "num"], ["weighted_ytw_pct", "YTW %", "num"], ["weighted_mod_duration", "Mod. Dur", "num"],
-    ["median_spread_bp", "Spread (bp)", "num"], ["call_risk_bonds", "Call risk", "num"]], "Ingest iBonds HY ETFs.");
+  const figCards = [
+    {
+      k: "SOFR overnight", v: f.SOFR ? `${n(f.SOFR.value, 2)}%` : "–", asof: f.SOFR?.as_of,
+      w: f.SOFR?.chg_1w != null ? f.SOFR.chg_1w * 100 : null, m: f.SOFR?.chg_1m != null ? f.SOFR.chg_1m * 100 : null, u: "bp", d: 0,
+    },
+    {
+      k: "SOFR p99–p01 dispersion", v: f.SOFR_DISPERSION ? `${n(f.SOFR_DISPERSION.value, 1)} bp` : "–", asof: f.SOFR_DISPERSION?.as_of,
+      w: f.SOFR_DISPERSION?.chg_1w, m: f.SOFR_DISPERSION?.chg_1m, u: "bp", d: 1, inv: true,
+    },
+    {
+      k: "10Y SOFR swap spread", v: sw.SOFR_SPREAD_10Y ? `${n(sw.SOFR_SPREAD_10Y.value, 1)} bp` : "–", asof: sw.SOFR_SPREAD_10Y?.as_of,
+      w: sw.SOFR_SPREAD_10Y?.chg_1w, m: sw.SOFR_SPREAD_10Y?.chg_1m, u: "bp", d: 1,
+    },
+    {
+      k: "30Y SOFR swap spread", v: sw.SOFR_SPREAD_30Y ? `${n(sw.SOFR_SPREAD_30Y.value, 1)} bp` : "–", asof: sw.SOFR_SPREAD_30Y?.as_of,
+      w: sw.SOFR_SPREAD_30Y?.chg_1w, m: sw.SOFR_SPREAD_30Y?.chg_1m, u: "bp", d: 1,
+    },
+    {
+      k: "Primary Dealer HY inv.", v: pd.PD_HY_CORP ? `$${n(pd.PD_HY_CORP.value, 0)}mm` : "–", asof: pd.PD_HY_CORP?.as_of,
+      w: pd.PD_HY_CORP?.chg_1w, m: pd.PD_HY_CORP?.chg_1m, u: "$mm", d: 0,
+    },
+  ];
+  $("#fundingfigs").innerHTML = figCards.map(c => `<div><dt>${c.k}</dt><dd>${c.v}</dd>
+    <div class="delta-row">${deltaBadge("1W", c.w, c.u, c.d, !!c.inv)}${deltaBadge("1M", c.m, c.u, c.d, !!c.inv)}</div>
+    ${c.asof ? `<div class="fig-sub">As of ${esc(c.asof)}</div>` : ""}</div>`).join("");
+
+  // Wire Monthly Credit Spread Changes by Rating Tier & HY Overall chart
+  const pillsEl = $("#ratTierPills");
+  pillsEl.innerHTML = Object.values(sa.monthly_by_rating || {}).map(r =>
+    `<button class="pill${ratState.active.has(r.sid) ? " active" : ""}" data-sid="${esc(r.sid)}"><i class="dot" style="background:${RAT_COLORS[r.sid] || "#0e5e66"}"></i>${esc(r.label)}</button>`
+  ).join("");
+  pillsEl.querySelectorAll("button").forEach(b => {
+    b.onclick = () => {
+      const sid = b.dataset.sid;
+      if (ratState.active.has(sid) && ratState.active.size > 1) ratState.active.delete(sid);
+      else ratState.active.add(sid);
+      b.classList.toggle("active", ratState.active.has(sid));
+      renderRatingSpreadChart(sa);
+    };
+  });
+  $("#ratModeBtns").querySelectorAll("button").forEach(b => {
+    b.classList.toggle("active", b.dataset.m === ratState.mode);
+    b.onclick = () => {
+      ratState.mode = b.dataset.m;
+      $("#ratModeBtns").querySelectorAll("button").forEach(x => x.classList.toggle("active", x === b));
+      renderRatingSpreadChart(sa);
+    };
+  });
+  $("#ratRangeBtns").querySelectorAll("button").forEach(b => {
+    b.classList.toggle("active", +b.dataset.m === ratState.months);
+    b.onclick = () => {
+      ratState.months = +b.dataset.m;
+      $("#ratRangeBtns").querySelectorAll("button").forEach(x => x.classList.toggle("active", x === b));
+      renderRatingSpreadChart(sa);
+    };
+  });
+  renderRatingSpreadChart(sa);
+
+  $("#termtab").innerHTML = tbl(tm.ladder || [], [["fund", "ETF"], ["maturity_year", "Mat.", "num"],
+    ["bonds", "Bonds", "num"], ["weighted_ytw_pct", "YTW%", "num"], ["weighted_mod_duration", "Dur", "num"],
+    ["median_spread_bp", "Spd bp", "num"], ["call_risk_bonds", "Call", "num"]], "Ingest iBonds HY ETFs.");
   $("#ratemeta").textContent = rt.as_of ? `As of ${rt.as_of} · ${(rt.recent_transitions || []).length} recent transitions` : "";
   $("#ratetab").innerHTML = tbl(rt.tier_distribution || [], [["tier", "Rating tier"], ["bonds", "Bonds", "num"],
     ["fallen_angels", "Fallen Angels", "num"]], "Run ingest --only ratings.");
   $("#mertmeta").textContent = mt.issuers_scored
     ? `${mt.bsm_merton_solved || 0} BSM-1974 solved · ${mt.equity_proxy_fallback || 0} proxy fallback · r=${n(mt.risk_free_rate_pct, 2)}%` : "";
   const mRows = [
-    ...(mt.bearish_merton_warnings || []).slice(0, 5).map(r => ({...r, signal: "Bearish warning", mdl: r.model === "bsm_merton_1974" ? "BSM-1974" : "Proxy"})),
-    ...(mt.bullish_credit_catchup || []).slice(0, 4).map(r => ({...r, signal: "Bullish catch-up", mdl: r.model === "bsm_merton_1974" ? "BSM-1974" : "Proxy"})),
+    ...(mt.bearish_merton_warnings || []).slice(0, 5).map(r => ({...r, signal: "Bearish", mdl: r.model === "bsm_merton_1974" ? "BSM" : "Proxy"})),
+    ...(mt.bullish_credit_catchup || []).slice(0, 4).map(r => ({...r, signal: "Bullish", mdl: r.model === "bsm_merton_1974" ? "BSM" : "Proxy"})),
   ];
-  $("#merttab").innerHTML = tbl(mRows, [["signal", "Signal"], ["ticker", "Ticker"], ["mdl", "Model"],
-    ["distance_to_default", "DD", "num"], ["pd_1y_pct", "1Y PD %", "num"],
-    ["merton_implied_spread_bp", "BSM bp", "num"], ["bond_spread_bp", "Bond bp", "num"], ["net_leverage", "Net Lev", "num"]], "Run ingest --only equity.");
-  $("#rvmeta").textContent = rv.bonds_screened ? `${rv.bonds_screened} non-callable HYG bonds screened (as of ${rv.as_of})` : "";
+  $("#merttab").innerHTML = tbl(mRows, [["signal", "Signal"], ["ticker", "Ticker"], ["mdl", "Mdl"],
+    ["distance_to_default", "DD", "num"], ["pd_1y_pct", "1Y PD%", "num"],
+    ["merton_implied_spread_bp", "BSM bp", "num"], ["bond_spread_bp", "Bond bp", "num"], ["net_leverage", "Lev", "num"]], "Run ingest --only equity.");
+  $("#rvmeta").textContent = rv.bonds_screened ? `${rv.bonds_screened} HYG bonds not flagged call-risk (as of ${rv.as_of})` : "";
   $("#rvtab").innerHTML = tbl((rv.cheapest_net_of_cost || []).slice(0, 8), [["issuer", "Issuer"], ["tier", "Tier"],
-    ["dur_bucket", "Dur"], ["price", "Px", "num"], ["ytw", "YTW %", "num"], ["net_edge_bp", "Net edge bp", "num"]], "No cheap bonds clearing bid-ask hurdle.");
-  $("#levtab").innerHTML = tbl((lv.highest_net_leverage || []).slice(0, 8), [["ticker", "Ticker"], ["name", "Issuer"],
-    ["filed", "Filed"], ["total_debt_bn", "Debt $bn", "num"], ["net_leverage", "Net Lev", "num"],
-    ["lev_chg", "QoQ", "num"], ["interest_coverage", "Int Cov", "num"]], "Run ingest --only fundamentals.");
+    ["dur_bucket", "Dur"], ["price", "Px", "num"], ["ytw", "YTW%", "num"], ["net_edge_bp", "Edge bp", "num"]], "No cheap bonds clearing bid-ask hurdle.");
+  $("#levtab").innerHTML = tbl((lv.highest_net_leverage || []).slice(0, 8), [["ticker", "Tkr"], ["name", "Issuer"],
+    ["filed", "Filed"], ["total_debt_bn", "Debt$b", "num"], ["net_leverage", "Lev", "num"],
+    ["lev_chg", "QoQ", "num"], ["interest_coverage", "Cov", "num"]], "Run ingest --only fundamentals.");
   $("#nimeta").textContent = ni.new_issues_count ? `${ni.new_issues_count} issues · ${ni.pct_144a}% 144A · $${ni.total_etf_par_mm}mm ETF par` : "";
   $("#nitab").innerHTML = tbl((ni.issues || []).slice(0, 8), [["effective_date", "Effective"], ["issuer", "Issuer"],
-    ["coupon", "Cpn %", "num"], ["ytw", "YTW %", "num"], ["par_held_mm", "Par $mm", "num"]], "No recent new issues.");
+    ["coupon", "Cpn%", "num"], ["ytw", "YTW%", "num"], ["par_held_mm", "Par$m", "num"]], "No recent new issues.");
 }
 
 async function lookup() {
@@ -739,14 +1239,14 @@ async function lookup() {
   $("#isclear").hidden = false;
   if (r.note) { $("#isout").innerHTML = `<p class="muted">${esc(r.note)}</p>`; return; }
   const i = r.issuer, fn = r.xbrl_fundamentals_pit || {}, link = d => `<a href="${esc(d.url)}" target="_blank" rel="noopener">${esc(d.title)}</a>`;
-  const riskCls = vt.value_trap_risk === "HIGH" ? "s-rejected" : vt.value_trap_risk === "MODERATE" ? "s-pending_approval" : "s-approved";
+  const riskCls = vt.value_trap_risk === "HIGH" ? "s-rejected" : (vt.value_trap_risk === "MODERATE" || vt.value_trap_risk === "UNKNOWN") ? "s-pending_approval" : "s-approved";
   const tiersTxt = (r.etf_implied_ratings || []).map(t => `${t.tier}: ${t.bonds} bonds${t.fallen_angels ? ` (${t.fallen_angels} FA)` : ""}`).join(" · ") || "–";
-  const fnBand = fn.filed ? `<dl class="figures" style="margin:0 0 14px">
-      <div><dt>Value-trap risk</dt><dd><span class="status ${riskCls}">${esc(vt.value_trap_risk || "LOW")}</span></dd></div>
+  const fnBand = (fn.filed || vt.value_trap_risk === "UNKNOWN") ? `<dl class="figures" style="margin:0 0 14px">
+      <div><dt>Value-trap risk</dt><dd><span class="status ${riskCls}">${esc(vt.value_trap_risk || "UNKNOWN")}</span></dd></div>
       <div><dt>Net leverage (PIT)</dt><dd>${fn.net_leverage != null ? `${n(fn.net_leverage, 2)}x` : "–"}</dd></div>
       <div><dt>Interest coverage</dt><dd>${fn.interest_coverage != null ? `${n(fn.interest_coverage, 2)}x` : "–"}</dd></div>
       <div><dt>Cash / ST debt</dt><dd>${fn.cash_st_debt != null ? `${n(fn.cash_st_debt, 2)}x` : "–"}</dd></div>
-      <div><dt>SEC XBRL filed</dt><dd style="font-size:16px">${esc(fn.filed)}</dd></div>
+      <div><dt>SEC XBRL filed</dt><dd style="font-size:16px">${esc(fn.filed || "No US-GAAP XBRL")}</dd></div>
     </dl>` : "";
   $("#isout").innerHTML = `<h3 style="margin:0 0 4px">${esc(i.name)} <span class="muted">${esc(i.cls)}${i.ticker ? `, ${esc(i.ticker)}` : ""}</span></h3>
     <p class="muted small" style="margin:0 0 12px">${esc(i.sec_name || "No SEC-listed parent found")}${i.cik ? `, CIK ${i.cik}` : ""}${i.sic_desc ? `, ${esc(i.sic_desc)}` : ""}.

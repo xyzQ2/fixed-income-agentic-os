@@ -162,7 +162,7 @@ def test_research_loop_gates_holdout_and_revision(env, tmp_path):
         ("evaluator", {"text": "ok", "tool_calls": [], "stop": "end_turn"}),
         ("researcher", {"text": "summary", "tool_calls": [], "stop": "end_turn"}),
     ])
-    ag = researcher_agent(s, llm, f, "r1", max_submissions=2)
+    ag = researcher_agent(s, llm, f, "r1", max_submissions=2, tradable_only=False)
     assert run_agent(s, llm, ag, "go", "r1") == "summary"
     t = {json.loads(r["spec"])["feature"]: r for r in s.q("SELECT * FROM trials WHERE run_id='r1'")}
     # evaluator said promote but the statistical gates failed -> code keeps it rejected
@@ -265,7 +265,8 @@ def test_reevaluation_keeps_history_uses_original_hurdle_and_fails_closed(env, t
         base = _orig_bt(frame, spec, sample, n_trials=n_trials)
         if sample == "is":
             return {**base, "t": 4.0, "walk_forward": {"folds": 5, "pooled_t": 3.0, "pct_folds_positive": 1.0}}
-        return {**base, "n": 40, "ic": 0.35, "t": 2.3, "net_sharpe_ann": 0.9, "tranched_net_sharpe_ann": 0.8}
+        return {**base, "n": 40, "ic": 0.35, "t": 2.3, "hac_t": 2.1, "net_sharpe_ann": 0.9,
+                "tranched_net_sharpe_ann": 0.8, "mtm_net_sharpe_ann": 0.85, "mtm_hac_t": 2.0}
     monkeypatch.setattr(R, "backtest", _stub_bt)
     s = Store(str(tmp_path / "re.db"))
     src = env[0].q("SELECT sid, date, value FROM series")
@@ -910,4 +911,519 @@ def test_forward_signal_ledger_records_and_marks_to_market(env, tmp_path):
     assert res["recorded"] == 1 and res["marked"] == 1
     summ = A.ledger_summary(s)
     assert summ["summary"]["total_calls"] == 2 and summ["summary"]["matured_active_calls"] == 1
+
+
+# ----------------------------------------------------------------------------- Peer-review remediation tests
+def test_xbrl_ltm_ytd_formula_and_qoq_dedup(tmp_path):
+    """Verify SEC XBRL interim LTM = FY_prior + YTD_cur - YTD_prior (never skips Q4 or drops YTD D&A)
+    and that comparative balance-sheet rows stamped with the same filing date do not corrupt QoQ deltas."""
+    from agentos import fundamentals as FN
+    sample = {
+        "cik": 99910,
+        "entityName": "INTERIM TEST CORP",
+        "facts": {"us-gaap": {
+            "LongTermDebtNoncurrent": {"units": {"USD": [
+                {"end": "2025-12-31", "filed": "2026-02-01", "form": "10-K", "val": 1000e6},
+                {"end": "2025-12-31", "filed": "2026-11-01", "form": "10-Q", "val": 1000e6},  # comparative row in Q3 10-Q
+                {"end": "2026-06-30", "filed": "2026-07-25", "form": "10-Q", "val": 1050e6},
+                {"end": "2026-09-30", "filed": "2026-11-01", "form": "10-Q", "val": 1100e6},
+            ]}},
+            "CashAndCashEquivalentsAtCarryingValue": {"units": {"USD": [
+                {"end": "2025-12-31", "filed": "2026-02-01", "form": "10-K", "val": 100e6},
+                {"end": "2025-12-31", "filed": "2026-11-01", "form": "10-Q", "val": 100e6},
+                {"end": "2026-06-30", "filed": "2026-07-25", "form": "10-Q", "val": 100e6},
+                {"end": "2026-09-30", "filed": "2026-11-01", "form": "10-Q", "val": 100e6},
+            ]}},
+            "OperatingIncomeLoss": {"units": {"USD": [
+                {"start": "2025-01-01", "end": "2025-06-30", "filed": "2025-07-25", "form": "10-Q", "val": 80e6},
+                {"start": "2025-01-01", "end": "2025-09-30", "filed": "2025-10-25", "form": "10-Q", "val": 120e6},
+                {"start": "2025-01-01", "end": "2025-12-31", "filed": "2026-02-01", "form": "10-K", "val": 200e6},
+                {"start": "2026-01-01", "end": "2026-06-30", "filed": "2026-07-25", "form": "10-Q", "val": 90e6},
+                {"start": "2026-01-01", "end": "2026-09-30", "filed": "2026-11-01", "form": "10-Q", "val": 140e6},
+            ]}},
+            # Cash-flow style YTD-only D&A (no standalone 90d quarters)
+            "DepreciationAmortizationAndAccretionNet": {"units": {"USD": [
+                {"start": "2025-01-01", "end": "2025-06-30", "filed": "2025-07-25", "form": "10-Q", "val": 40e6},
+                {"start": "2025-01-01", "end": "2025-09-30", "filed": "2025-10-25", "form": "10-Q", "val": 60e6},
+                {"start": "2025-01-01", "end": "2025-12-31", "filed": "2026-02-01", "form": "10-K", "val": 80e6},
+                {"start": "2026-01-01", "end": "2026-06-30", "filed": "2026-07-25", "form": "10-Q", "val": 45e6},
+                {"start": "2026-01-01", "end": "2026-09-30", "filed": "2026-11-01", "form": "10-Q", "val": 70e6},
+            ]}},
+        }},
+    }
+    rows = FN.parse_companyfacts(json.dumps(sample).encode(), 99910, ticker="ITST")
+    s = Store(str(tmp_path / "ltm.db"))
+    s.executescript(FN.SCHEMA)
+    s.x("INSERT OR REPLACE INTO issuer_fundamentals VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows, many=True)
+    # Q3'26 LTM EBIT = 200 + 140 - 120 = 220; LTM DA = 80 + 70 - 60 = 90; LTM EBITDA = 310; Net Debt = 1000 -> Lev = 3.23x
+    # Q2'26 LTM EBIT = 200 + 90 - 80 = 210; LTM DA = 80 + 45 - 40 = 85; LTM EBITDA = 295; Net Debt = 950 -> Lev = 3.22x
+    pit = FN.fundamentals_as_of(s, 99910, as_of="2026-12-01")
+    assert pit["period_end"] == "2026-09-30"
+    assert pit["ltm_ebitda_mm"] == pytest.approx(310.0)
+    assert pit["net_leverage"] == pytest.approx(3.23)
+    # QoQ delta compares Q3'26 (3.23) vs Q2'26 (3.22) = +0.01, NOT comparative FY25 (3.21)
+    assert pit["leverage_chg_qoq"] == pytest.approx(0.01)
+
+
+def test_ofr_2d_pub_lag_t10y2y_dv01_and_sensitivity_multipliers(env):
+    _, f = env
+    assert R.pub_lag("OFR_FSI") == 2 and R.pub_lag("OFR_FSI_CREDIT") == 2
+    # T10Y2Y DV01-neutral duration scales with 10Y modified duration (~D10), not D10 - D2
+    d10 = f.duration_series("DGS10").dropna()
+    d_slope = f.duration_series("T10Y2Y").dropna()
+    assert abs(float(d_slope.iloc[-1]) - float(d10.iloc[-1])) < 1e-6
+    # Transaction-cost multiplier strictly increases annual cost drag
+    spec = {"target": "BAA10Y", "horizon": 20, "feature": "DGS2", "transform": "change", "window": 60, "direction": 1, "regime": None}
+    ev1 = R.evaluate(f, spec, n_trials=5, approved_specs=[], tc_mult=1.0)
+    ev2 = R.evaluate(f, spec, n_trials=5, approved_specs=[], tc_mult=2.0)
+    assert ev2["oos"]["cost_drag_ann_bp"] == pytest.approx(2.0 * ev1["oos"]["cost_drag_ann_bp"], rel=0.02)
+    assert ev1["alpha_spending_hurdle_t"] > ev1["hurdle_t"]
+
+
+def test_value_trap_unknown_for_foreign_ifrs_and_8k_item502_separation(tmp_path):
+    from agentos import etf as E, fundamentals as FN, refdata as RF
+    s = Store(str(tmp_path / "vt.db"))
+    E.ensure_schema(s)
+    s.executescript(C.SCHEMA + FN.SCHEMA + RF.SCHEMA)
+    # Foreign IFRS issuer (no US-GAAP XBRL, no 8-K filings) -> MUST fail closed as UNKNOWN, never LOW
+    s.x("INSERT INTO issuer_ref(cusip6,name,cls,sector,ticker,cik,sec_name,ig_mv,hy_mv) VALUES('888888','STELLANTIS NV','HY','Auto','STLA',NULL,'STELLANTIS',0,1e6)")
+    vt_for = A.value_trap_audit(s, "STLA")
+    assert vt_for["value_trap_risk"] == "UNKNOWN" and vt_for["coverage_status"] == "unknown_no_usgaap_8k"
+    # Healthy US issuer with routine Item 5.02 exec departure ONLY -> stays LOW (notes recorded separately)
+    s.x("INSERT INTO issuer_ref(cusip6,name,cls,sector,ticker,cik,sec_name,ig_mv,hy_mv) VALUES('999999','CLEAN CO','IG','Tech','CLN',88801,'CLEAN CORP',1e6,0)")
+    s.x("INSERT INTO issuer_fundamentals VALUES(88801,'CLN','CLEAN CORP','2026-09-30','2026-11-01',2e9,2e8,1e9,1e9,1e9,8e7,5e8,1.0,12.5,5.0,0.25)")
+    s.x("INSERT INTO docs VALUES('8k:1','edgar_8k_ref','issuer:88801','CLEAN CORP 8-K items 5.02: exec_departure','https://sec','5.02','2026-10-01','2026-10-01',1)")
+    vt_clean = A.value_trap_audit(s, "CLN")
+    assert vt_clean["value_trap_risk"] == "LOW" and len(vt_clean["governance_8k_notes"]) == 1 and not vt_clean["distress_8k_filings"]
+    # Material distress 8-K item (2.06 impairment / 1.03 bankruptcy) -> triggers HIGH
+    s.x("INSERT INTO docs VALUES('8k:2','edgar_8k_ref','issuer:88801','CLEAN CORP 8-K items 2.06: impairment','https://sec','2.06','2026-11-15','2026-11-15',1)")
+    vt_mat = A.value_trap_audit(s, "CLN")
+    assert vt_mat["value_trap_risk"] == "HIGH" and len(vt_mat["distress_8k_filings"]) == 1
+
+
+def test_alpha_spending_fwer_hurdle_and_curve_rv_unit():
+    # Sum of alpha_k = 6*0.05 / (pi^2 * k^2) strictly bounds sequential FWER <= 5%
+    assert R.alpha_spending_hurdle(1) > 1.96
+    assert R.alpha_spending_hurdle(105) > R.hurdle(105)
+    # Check sequential alpha sum <= 0.05
+    s = sum(6.0 * R.ALPHA / ((math.pi ** 2) * (k ** 2)) for k in range(1, 5000))
+    assert s <= R.ALPHA + 1e-6
+
+
+# ----------------------------------------------------------------------------- Tradable portfolio, Gate 4 HAC & PIT regime tests
+def test_tradable_only_enforces_liquid_targets_and_carry_roll_features(env):
+    _, f = env
+    assert len(R.TRADABLE_TARGETS) == 21
+    with pytest.raises(ValueError):
+        R.validate(BAD, tradable_only=True)  # BAA10Y cash index rejected for live autonomous discovery
+    assert R.validate(GOOD, tradable_only=True)["target"] == "T10Y2Y"
+    for feat in ("CARRY_UST_2Y", "CARRY_UST_10Y", "ROLL_2S5S", "ROLL_5S10S", "ROLL_10S30S", "UST_FLY_2_5_10",
+                 "T3Y1Y", "T5Y2Y", "T5Y3Y", "T7Y5Y", "T10Y5Y", "BOX_2S5S_5S10S", "BOX_1S3S_5S10S", "BOX_3S5S_5S7S",
+                 "CR_DECAY_1S3S", "CR_DECAY_2S10S", "CR_DECAY_BOX_1S3S_5S10S", "CR_DECAY_BOX_3S5S_5S7S"):
+        assert feat in R.FEATURES and R.FAMILY[feat] == "carry_roll"
+        assert feat in f.w.columns and f.w[feat].dropna().shape[0] > 5000
+    # Verify strict 1-day PIT lag on derived carry feature and raw level transform
+    tr = f.transform("CARRY_UST_10Y", "change", 5).dropna()
+    t = tr.index[-1]
+    raw = f.w["CARRY_UST_10Y"]
+    assert tr[t] == pytest.approx((raw.shift(1)[t] - raw.shift(6)[t]) * 100.0)
+    lvl = f.transform("CR_DECAY_1S3S", "level", 20).dropna()
+    t2 = lvl.index[-1]
+    assert lvl[t2] == pytest.approx(f.w["CR_DECAY_1S3S"].shift(1)[t2])
+
+
+def test_gate4_daily_tranched_hac_and_daily_mtm_returns(env):
+    _, f = env
+    assert "oos_hac_t_above_1.5" in R.HOLDOUT_GATES
+    t11 = {"feature": "DGS2", "target": "T10Y2Y", "transform": "change", "window": 60, "horizon": 20, "direction": -1, "regime": None}
+    ev = R.evaluate(f, t11, n_trials=105, approved_specs=[])
+    assert "oos_hac_t_above_1.5" in ev["gates"]
+    # With true DV01-neutral carry+roll on T10Y2Y, T#11 OOS MTM Sharpe is modest (+0.05..+0.15) and honestly gated by HAC
+    assert isinstance(ev["gates"]["oos_hac_t_above_1.5"], bool)
+    assert ev["oos"]["mtm_net_sharpe_ann"] is not None
+    # Verify strict causality of daily_mtm_returns: perturbing last 30 days cannot change earlier IS returns
+    r_base, _ = R.daily_mtm_returns(f, t11, sample="is")
+    w_orig = f.w.copy()
+    try:
+        f.w.iloc[-30:] = f.w.iloc[-30:] + 5.0
+        r_pert, _ = R.daily_mtm_returns(f, t11, sample="is")
+        assert (r_base - r_pert).abs().max() < 1e-12
+    finally:
+        f.w = w_orig
+
+
+def test_pit_macro_regime_detection_and_attribution(env):
+    _, f = env
+    reg = R.detect_regimes(f)
+    assert {"rate_cycle", "curve_regime", "vol_regime", "regime_label"} <= set(reg.columns)
+    summ = R.regime_summary(f)
+    assert summ["as_of"] is not None and summ["current"]["rate_cycle"] in ("hiking", "cutting", "on_hold")
+    assert summ["current"]["curve_regime"] in ("inverted", "flat", "steep")
+    assert summ["current"]["vol_regime"] in ("calm", "elevated", "crisis")
+    # Strict causality: perturbing final 20 days of frame cannot alter regime state 40 days earlier
+    check_dt = reg.index[-40]
+    before_lbl = reg.loc[check_dt, "regime_label"]
+    w_orig = f.w.copy()
+    try:
+        f.w.iloc[-20:] = 99.0
+        reg2 = R.detect_regimes(f)
+        assert reg2.loc[check_dt, "regime_label"] == before_lbl
+    finally:
+        f.w = w_orig
+
+
+def test_walkforward_erc_portfolio_causality_and_api(env, monkeypatch):
+    from agentos import portfolio as P
+    s, f = env
+    rep = P.portfolio_report(s, f, include_catalog=True, include_trials=False)
+    assert rep["selected_sleeves_count"] >= 2
+    assert rep["composite_performance"]["in_sample"]["ann_sharpe"] > 0
+    assert rep["composite_performance"]["out_of_sample"]["ann_sharpe"] is not None
+    # Verify ERC weights sum to ~1.0
+    w_sum = sum(sl["erc_weight_pct"] for sl in rep["selected_sleeves"])
+    assert abs(w_sum - 100.0) < 1.0
+    # Strict IS causality: corrupting OOS (post-2021) data MUST produce identical IS selected sleeve IDs
+    cands = P.gather_tradable_candidates(s, include_catalog=True, include_trials=False)
+    sel_clean = [x["id"] for x in P.select_orthogonal_sleeves(f, cands)]
+    w_orig = f.w.copy()
+    try:
+        f.w.loc["2021-01-01":] = f.w.loc["2021-01-01":] * 0.5 + 3.0
+        sel_pert = [x["id"] for x in P.select_orthogonal_sleeves(f, cands)]
+        assert sel_clean == sel_pert
+    finally:
+        f.w = w_orig
+    # FastAPI endpoints /api/portfolio and /api/regimes respond 200
+    monkeypatch.setenv("AGENTOS_DB", s.db.execute("PRAGMA database_list").fetchone()[2])
+    monkeypatch.delenv("AGENTOS_API_TOKENS", raising=False)
+    import importlib
+    from fastapi.testclient import TestClient
+    import agentos.api as api
+    importlib.reload(api)
+    c = TestClient(api.app, base_url="http://localhost")
+    assert c.get("/api/regimes").status_code == 200
+    rp = c.get("/api/portfolio")
+    assert rp.status_code == 200 and rp.json()["selected_sleeves_count"] >= 2
+
+
+def test_live_credit_sleeve_blocks_high_and_unknown_value_traps(tmp_path):
+    from agentos import cross_sectional as CS, etf as E, fundamentals as FN, portfolio as P, ratings as RT, refdata as RF
+    s = Store(str(tmp_path / "cs_port.db"))
+    E.ensure_schema(s)
+    s.executescript(C.SCHEMA + CS.SCHEMA + FN.SCHEMA + RT.SCHEMA + RF.SCHEMA)
+    # 3 issuers in HYG Curve RV: CLEAN (LOW -> allowed), TRAP (HIGH -> blocked), FOREIGN (UNKNOWN -> blocked)
+    s.x("INSERT INTO issuer_ref(cusip6,name,cls,sector,ticker,cik,sec_name,ig_mv,hy_mv) VALUES"
+        "('111111','CLEAN CO','HY','Energy','CLN',10001,'CLEAN CORP',0,5e6),"
+        "('222222','TRAP CO','HY','Energy','TRP',10002,'TRAP CORP',0,5e6),"
+        "('333333','FOREIGN NV','HY','Energy','FGN',NULL,'FOREIGN NV',0,5e6)")
+    s.x("INSERT INTO issuer_fundamentals VALUES"
+        "(10001,'CLN','CLEAN CORP','2026-09-30','2026-11-01',2e9,2e8,1e9,1e9,1e9,8e7,5e8,1.0,12.5,5.0,0.25),"
+        "(10002,'TRP','TRAP CORP','2026-09-30','2026-11-01',8e9,2e9,1e8,7.9e9,8e8,5e8,-2e8,9.88,1.6,0.05,-0.02)")
+    spreads = [
+        ("2026-12-17", "HYG", "111111AA1", "CLEAN CO", "Energy", 92.0, 8.5, 8.5, 3.0, 3.1, 400.0, 150.0, 0, 1, "2024-01-01"),
+        ("2026-12-17", "HYG", "222222AA1", "TRAP CO", "Energy", 88.0, 9.5, 9.5, 3.0, 3.1, 500.0, 250.0, 0, 1, "2024-01-01"),
+        ("2026-12-17", "HYG", "333333AA1", "FOREIGN NV", "Energy", 90.0, 9.0, 9.0, 3.0, 3.1, 450.0, 200.0, 0, 1, "2024-01-01"),
+        ("2026-12-17", "HYG", "444444AA1", "PEER A", "Energy", 98.0, 7.0, 7.0, 3.0, 3.1, 250.0, 0.0, 0, 1, "2024-01-01"),
+        ("2026-12-17", "HYG", "555555AA1", "PEER B", "Energy", 98.0, 7.0, 7.0, 3.0, 3.1, 250.0, 0.0, 0, 1, "2024-01-01"),
+        ("2026-12-17", "HYG", "666666AA1", "PEER C", "Energy", 98.0, 7.0, 7.0, 3.0, 3.1, 250.0, 0.0, 0, 1, "2024-01-01"),
+        ("2026-12-17", "HYG", "777777AA1", "PEER D", "Energy", 98.0, 7.0, 7.0, 3.0, 3.1, 250.0, 0.0, 0, 1, "2024-01-01"),
+    ]
+    s.x("INSERT INTO bond_spread_hist VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", spreads, many=True)
+    s.x("INSERT INTO bond_rating_tier VALUES(?,?,?,?,?,?,?)",
+        [("2026-12-17", r[2], r[2][:6], r[3], "HY_BB", 0, "HYG,HYBB") for r in spreads], many=True)
+    cs = P.live_credit_sleeve(s)
+    long_tks = [x["ticker"] for x in cs["long_credit_candidates"]]
+    blocked_tks = {x["ticker"]: x["reason"] for x in cs["blocked_by_value_trap"]}
+    assert "CLN" in long_tks
+    assert "TRP" not in long_tks and blocked_tks.get("TRP") == "blocked_value_trap_HIGH"
+    assert "FGN" not in long_tks and blocked_tks.get("FGN") == "blocked_value_trap_UNKNOWN"
+
+
+def test_single_name_credit_curves_tmt_refi_rv_and_8k_parser(tmp_path):
+    from agentos import credit_desk as CD, etf as E, fundamentals as FN, refdata as RF
+    s = Store(str(tmp_path / "cd.db"))
+    E.ensure_schema(s)
+    s.executescript(C.SCHEMA + FN.SCHEMA + RF.SCHEMA)
+    # Two TMT issuers: CF_TMT (positive FCF, recent 8-K 2.03 refi -> POST_REFI_COMPRESSION) and TRAP_TMT (negative FCF -> VALUE_TRAP_HEDGE)
+    s.x("INSERT INTO issuer_ref(cusip6,name,cls,sector,ticker,cik,sec_name,ig_mv,hy_mv) VALUES"
+        "('111111','CASHFLOW TELCO','HY','Communications','CFTC',20001,'CASHFLOW TELCO',0,5e6),"
+        "('222222','BLEEDING MEDIA','HY','Communications','BLMD',20002,'BLEEDING MEDIA',0,5e6)")
+    s.x("INSERT INTO issuer_fundamentals VALUES"
+        "(20001,'CFTC','CASHFLOW TELCO','2026-09-30','2026-11-01',5e9,3e8,5e8,4.5e9,1.2e9,3e8,4e8,3.75,4.0,1.67,0.08),"
+        "(20002,'BLMD','BLEEDING MEDIA','2026-09-30','2026-11-01',6e9,1e9,2e8,5.8e9,7e8,5e8,-3e8,8.29,1.4,0.20,-0.05)")
+    # Multi-bond curve for CFTC spanning 1.5y, 3.0y, 4.5y, 6.5y, 9.0y (1s3s, 2s5s, 3s5s, 5s7s, 5s10s!)
+    brows = [
+        ("2026-12-24", "HYG", "111111AA1", "CASHFLOW TELCO", "Communications", 99.0, 6.2, 6.2, 1.5, 1.5, 180.0, 0.0, 0, 0, "2024-01-01"),
+        ("2026-12-24", "HYG", "111111BB2", "CASHFLOW TELCO", "Communications", 98.0, 6.8, 6.8, 3.0, 3.0, 240.0, 0.0, 0, 0, "2024-01-01"),
+        ("2026-12-24", "HYG", "111111CC3", "CASHFLOW TELCO", "Communications", 97.0, 7.4, 7.4, 4.5, 4.5, 310.0, 0.0, 0, 0, "2024-01-01"),
+        ("2026-12-24", "HYG", "111111DD4", "CASHFLOW TELCO", "Communications", 96.0, 7.6, 7.6, 6.5, 6.5, 330.0, 0.0, 0, 0, "2024-01-01"),
+        ("2026-12-24", "HYG", "111111EE5", "CASHFLOW TELCO", "Communications", 95.0, 7.7, 7.7, 9.0, 9.0, 340.0, 0.0, 0, 0, "2026-10-15"),
+        ("2026-12-24", "HYG", "222222AA1", "BLEEDING MEDIA", "Communications", 78.0, 11.5, 11.5, 2.5, 2.5, 720.0, 0.0, 0, 0, "2023-01-01"),
+        ("2026-12-24", "HYG", "222222BB2", "BLEEDING MEDIA", "Communications", 75.0, 11.0, 11.0, 5.0, 5.0, 680.0, 0.0, 0, 0, "2023-01-01"),
+    ]
+    s.x("INSERT INTO bond_spread_hist VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", brows, many=True)
+    # Parse real SEC 8-K Item 2.03 refinancing filing for CFTC
+    sub_json = json.dumps({"name": "CASHFLOW TELCO", "filings": {"recent": {
+        "form": ["8-K", "10-Q"], "filingDate": ["2026-10-20", "2026-11-01"],
+        "items": [["1.01", "2.03"], []], "accessionNumber": ["0000020001-26-000010", "0000020001-26-000011"],
+    }}}).encode()
+    evs = FN.parse_sec_refi_8k(sub_json, 20001, ticker="CFTC")
+    assert len(evs) == 1 and evs[0][7] == "debt_issuance_refi"
+    s.x("INSERT OR REPLACE INTO refi_events VALUES(?,?,?,?,?,?,?,?,?)", evs, many=True)
+
+    cc = CD.single_name_credit_curves(s, min_bonds=3)
+    assert cc["issuers_with_curves"] == 1
+    c0 = cc["all_curves"][0]
+    assert c0["s_1s3s_bp"] == pytest.approx(60.0) and c0["s_2s5s_bp"] == pytest.approx(130.0)
+    assert c0["s_5s10s_bp"] == pytest.approx(30.0) and c0["box_2s5s_5s10s_bp"] == pytest.approx(100.0)
+    assert c0["best_roll_down_bp_yr"] > 100.0
+
+    rv = CD.tmt_refi_rv_screen(s)
+    by_tk = {r["ticker"]: r for r in rv["issuers"]}
+    assert by_tk["CFTC"]["refi_stage"] == "POST_REFI_COMPRESSION"
+    assert by_tk["BLMD"]["refi_stage"] == "VALUE_TRAP_HEDGE"
+
+
+def test_t10y2y_dv01_neutral_carry_and_multi_leg_convexity():
+    import numpy as np
+    import pandas as pd
+    assert "ETF_LOAN_XS_CASH" in R.TRADABLE_TARGETS and len(R.TRADABLE_TARGETS) == 21
+    assert R.TARGET_META["T10Y2Y"].get("multi_leg") is True
+    assert R.TARGET_META["BOX_1S3S_5S10S"].get("multi_leg") is True
+    assert R.TARGET_META["BOX_1S3S_5S10S"]["tc_bp"] >= 6.0
+    # Verify single-bond convexity is zeroed when is_multi_leg=True, non-zero on outright bonds
+    pos = pd.Series([-1.0, -1.0])
+    dy = pd.Series([100.0, -100.0])
+    dur = pd.Series([8.0, 8.0])
+    z = pd.Series([0.0, 0.0])
+    net_outright, _, _ = R._period_net_pnl(pos, dy, dur, z, z, is_tr=False, is_multi_leg=False)
+    net_multileg, _, _ = R._period_net_pnl(pos, dy, dur, z, z, is_tr=False, is_multi_leg=True)
+    assert float(net_outright.iloc[0] - net_multileg.iloc[0]) > 30.0
+    assert float(net_multileg.iloc[0]) == pytest.approx(-800.0)
+
+
+def test_performing_credit_curve_hygiene_and_distressed_value_trap(tmp_path):
+    from agentos import agents as A, credit_desk as CD, etf as E, fundamentals as FN, ratings as RT, refdata as RF
+    s = Store(str(tmp_path / "hyg.db"))
+    E.ensure_schema(s)
+    s.executescript(C.SCHEMA + FN.SCHEMA + RF.SCHEMA + RT.SCHEMA)
+    s.x("INSERT INTO issuer_ref(cusip6,name,cls,sector,ticker,cik,sec_name,ig_mv,hy_mv) VALUES"
+        "('333333','CLEAN IG CO','IG','Technology','CLIG',30001,'CLEAN IG CO',5e6,0),"
+        "('444444','DISTRESSED CO','HY','Communications','DIST',30002,'DISTRESSED CO',0,5e6)")
+    s.x("INSERT INTO issuer_fundamentals VALUES"
+        "(30001,'CLIG','CLEAN IG CO','2026-09-30','2026-11-01',2e9,1e8,5e8,1.5e9,1e9,1e8,6e8,1.5,10.0,5.0,0.30),"
+        "(30002,'DIST','DISTRESSED CO','2026-09-30','2026-11-01',2e9,1e8,5e8,1.5e9,1e9,1e8,1e8,1.5,10.0,5.0,0.05)")
+    # CLIG has 3 clean IG bonds (incl. one low-coupon long bond at $62 / 135 bp) + 1 stray HY bond + 1 malformed YTW>YTM bond
+    # DIST has distressed 1,500 bp bond; SOV has sovereign bond (should be excluded)
+    brows = [
+        ("2026-12-24", "LQD", "333333AA1", "CLEAN IG CO", "Technology", 99.0, 5.1, 5.1, 1.5, 1.5, 90.0, 0.0, 0, 0, "2024-01-01"),
+        ("2026-12-24", "LQD", "333333BB2", "CLEAN IG CO", "Technology", 98.0, 5.4, 5.4, 4.5, 4.5, 120.0, 0.0, 0, 0, "2024-01-01"),
+        ("2026-12-24", "LQD", "333333CC3", "CLEAN IG CO", "Technology", 62.0, 5.8, 5.8, 9.0, 9.0, 135.0, 0.0, 0, 0, "2020-01-01"),
+        ("2026-12-24", "HYG", "333333HY4", "CLEAN IG CO", "Technology", 90.0, 8.8, 8.8, 4.5, 4.5, 460.0, 0.0, 0, 0, "2024-01-01"),
+        ("2026-12-24", "LQD", "333333BD5", "CLEAN IG CO", "Technology", 95.0, 9.5, 8.2, 6.0, 6.0, 480.0, 0.0, 0, 0, "2024-01-01"),
+        ("2026-12-24", "HYG", "444444AA1", "DISTRESSED CO", "Communications", 45.0, 22.0, 22.0, 2.0, 2.0, 1500.0, 0.0, 0, 0, "2022-01-01"),
+        ("2026-12-24", "EMB", "999999AA1", "REPUBLIC OF TEST", "Sovereign", 85.0, 9.0, 9.0, 2.0, 2.0, 450.0, 0.0, 0, 0, "2022-01-01"),
+    ]
+    s.x("INSERT INTO bond_spread_hist VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", brows, many=True)
+    tiers = [
+        ("2026-12-24", "333333AA1", "333333", "CLEAN IG CO", "IG_BBB", 0, "LQD"),
+        ("2026-12-24", "333333BB2", "333333", "CLEAN IG CO", "IG_BBB", 0, "LQD"),
+        ("2026-12-24", "333333CC3", "333333", "CLEAN IG CO", "IG_BBB", 0, "LQD"),
+        ("2026-12-24", "333333HY4", "333333", "CLEAN IG CO", "HY_BB", 0, "HYG"),
+        ("2026-12-24", "333333BD5", "333333", "CLEAN IG CO", "IG_BBB", 0, "LQD"),
+        ("2026-12-24", "444444AA1", "444444", "DISTRESSED CO", "HY_B_CCC", 0, "HYG"),
+    ]
+    s.x("INSERT INTO bond_rating_tier VALUES(?,?,?,?,?,?,?)", tiers, many=True)
+    cc = CD.single_name_credit_curves(s, min_bonds=3, performing_only=True, corporates_only=True)
+    assert cc["issuers_with_curves"] == 1
+    c0 = cc["all_curves"][0]
+    assert c0["cls"] == "IG" and c0["s_2s5s_bp"] == pytest.approx(30.0) and c0["s_5s10s_bp"] == pytest.approx(15.0)
+    # Low-coupon 30Y IG bond ($62, 135 bp) must NOT trigger distressed value trap; 1,500 bp bond MUST trigger HIGH!
+    assert A.value_trap_audit(s, "CLIG")["value_trap_risk"] == "LOW"
+    assert A.value_trap_audit(s, "DIST")["value_trap_risk"] == "HIGH"
+
+
+def test_tmt_refi_pit_guard_and_nport_cash_bond_study(tmp_path):
+    from agentos import credit_desk as CD, etf as E, fundamentals as FN, refdata as RF
+    s = Store(str(tmp_path / "nport_refi.db"))
+    E.ensure_schema(s)
+    s.executescript(C.SCHEMA + FN.SCHEMA + RF.SCHEMA)
+    s.x("INSERT INTO issuer_ref(cusip6,name,cls,sector,ticker,cik,sec_name,ig_mv,hy_mv) VALUES"
+        "('555555','POS FCF TELCO','HY','Communications','PFT',50001,'POS FCF TELCO',0,5e6),"
+        "('666666','NEG FCF MEDIA','HY','Communications','NFM',50002,'NEG FCF MEDIA',0,5e6)")
+    s.x("INSERT INTO issuer_fundamentals VALUES"
+        "(50001,'PFT','POS FCF TELCO','2025-03-31','2025-05-01',5e9,2e8,5e8,4.5e9,1.2e9,3e8,4e8,3.75,4.0,2.0,0.08),"
+        "(50002,'NFM','NEG FCF MEDIA','2025-03-31','2025-05-01',5e9,2e8,2e8,4.8e9,8e8,4e8,-3e8,6.00,2.0,1.0,-0.06)")
+    # Add a FUTURE 8-K (2026-12-30) past bond_spread_hist asof (2026-12-24) -> must NOT leak negative days_since_refi!
+    s.x("INSERT INTO bond_spread_hist VALUES"
+        "('2026-12-24','HYG','555555AA1','POS FCF TELCO','Communications',98.0,7.0,7.0,3.0,3.0,250.0,0.0,0,0,'2024-01-01'),"
+        "('2026-12-24','HYG','555555BB2','POS FCF TELCO','Communications',97.0,7.2,7.2,5.0,5.0,270.0,0.0,0,0,'2024-01-01')")
+    s.x("INSERT INTO refi_events VALUES"
+        "(50001,'PFT','POS FCF TELCO','2026-12-30','8-K','2.03','acc-future','debt_issuance_refi','https://sec.gov/future'),"
+        "(50001,'PFT','POS FCF TELCO','2025-06-15','8-K','2.03','acc-pft','debt_issuance_refi','https://sec.gov/pft'),"
+        "(50002,'NFM','NEG FCF MEDIA','2025-06-15','8-K','2.03','acc-nfm','debt_issuance_refi','https://sec.gov/nfm')")
+    rv = CD.tmt_refi_rv_screen(s)
+    pft_row = [r for r in rv["issuers"] if r["ticker"] == "PFT"][0]
+    assert pft_row["last_refi_8k"] == "2025-06-15" and pft_row["days_since_refi"] > 0
+    # Add N-PORT monthly evaluated bond prices around 2025-06-15: PFT rallies +3 pts, NFM drops -4 pts
+    s.x("INSERT INTO nport_hold VALUES"
+        "('HYG','2025-05-31','555555AA1',NULL,NULL,'POS FCF TELCO','Bond',1000,920.0,0.5,'2030-01-01',6.5,'DBT','CORP'),"
+        "('HYG','2025-08-31','555555AA1',NULL,NULL,'POS FCF TELCO','Bond',1000,950.0,0.5,'2030-01-01',6.5,'DBT','CORP'),"
+        "('HYG','2025-05-31','666666AA1',NULL,NULL,'NEG FCF MEDIA','Bond',1000,900.0,0.5,'2030-01-01',7.0,'DBT','CORP'),"
+        "('HYG','2025-08-31','666666AA1',NULL,NULL,'NEG FCF MEDIA','Bond',1000,860.0,0.5,'2030-01-01',7.0,'DBT','CORP')")
+    nb = CD.nport_bond_refi_event_study(s)
+    assert nb["events_analyzed"] == 2
+    assert nb["by_cohort"]["positive_fcf_leveraged_tmt"]["mean_bond_px_chg_pts"] == pytest.approx(3.0)
+    assert nb["by_cohort"]["negative_fcf_tmt"]["mean_bond_px_chg_pts"] == pytest.approx(-4.0)
+
+
+def test_unified_desk_recommendations_deduplication_and_net_krd(tmp_path):
+    from pathlib import Path
+    from agentos import recommendations as REC
+    import shutil
+    db_src = Path(__file__).parent.parent / "data" / "agentos.db"
+    if not db_src.exists():
+        pytest.skip("production snapshot db absent")
+    db_copy = tmp_path / "rec_test.db"
+    shutil.copy2(db_src, db_copy)
+    s = Store(str(db_copy))
+    f = R.Frame(s)
+    r1 = REC.sync_desk_trade_memos(s, f, run_id="test_sync_1")
+    r2 = REC.sync_desk_trade_memos(s, f, run_id="test_sync_2")
+    assert r1["memos_queued"] >= 4
+    assert r2["superseded_duplicates"] >= r1["memos_queued"]
+    active = s.q("SELECT id, title, status FROM trade_memos WHERE status='pending_approval' AND trial_id IS NULL")
+    assert len(active) == r2["memos_queued"]
+
+
+def test_linear_curve_zero_net_roll_and_short_etf_borrow_stress(tmp_path):
+    """Verify (1) linear single-name credit curve produces exact 0.0 net curvature roll-down
+    and (2) short_etf_borrow_bp_yr strictly reduces return on short-ETF credit sleeves."""
+    from agentos import credit_desk as CD, etf as E, fundamentals as FN, portfolio as PF, ratings as RT, refdata as RF
+    s = Store(str(tmp_path / "lin_curve.db"))
+    E.ensure_schema(s)
+    s.executescript(C.SCHEMA + FN.SCHEMA + RF.SCHEMA + RT.SCHEMA)
+    s.x("INSERT INTO issuer_ref(cusip6,name,cls,sector,ticker,cik,sec_name,ig_mv,hy_mv) VALUES('777777','LINEAR CO','IG','Tech','LIN',70001,'LINEAR CO',5e6,0)")
+    s.x("INSERT INTO issuer_fundamentals VALUES(70001,'LIN','LINEAR CO','2026-09-30','2026-11-01',2e9,1e8,5e8,1.5e9,1e9,1e8,5e8,1.5,10.0,5.0,0.25)")
+    # Strictly linear spread curve: slope = 10 bp/yr across 2.0y -> 4.0y -> 6.0y (100, 120, 140 bp)
+    brows = [
+        ("2026-12-24", "LQD", "777777AA1", "LINEAR CO", "Tech", 99.0, 5.0, 5.0, 2.0, 2.0, 100.0, 0.0, 0, 0, "2024-01-01"),
+        ("2026-12-24", "LQD", "777777BB2", "LINEAR CO", "Tech", 99.0, 5.2, 5.2, 4.0, 4.0, 120.0, 0.0, 0, 0, "2024-01-01"),
+        ("2026-12-24", "LQD", "777777CC3", "LINEAR CO", "Tech", 99.0, 5.4, 5.4, 6.0, 6.0, 140.0, 0.0, 0, 0, "2024-01-01"),
+    ]
+    s.x("INSERT INTO bond_spread_hist VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", brows, many=True)
+    tiers = [
+        ("2026-12-24", "777777AA1", "777777", "LINEAR CO", "IG_BBB", 0, "LQD"),
+        ("2026-12-24", "777777BB2", "777777", "LINEAR CO", "IG_BBB", 0, "LQD"),
+        ("2026-12-24", "777777CC3", "777777", "LINEAR CO", "IG_BBB", 0, "LQD"),
+    ]
+    s.x("INSERT INTO bond_rating_tier VALUES(?,?,?,?,?,?,?)", tiers, many=True)
+    cc = CD.single_name_credit_curves(s, min_bonds=3)
+    tr = cc["all_curves"][0]["best_dv01_curve_trade"]
+    assert tr is not None
+    assert tr["net_curvature_roll_bp_yr"] == pytest.approx(0.0, abs=1e-6)
+    assert tr["gross_notional_carry_roll_bp_yr"] == pytest.approx(tr["dv01_neutral_carry_roll_bp_yr"] / (1.0 + tr["cs01_ratio_front_per_back"]), abs=0.2)
+    # Verify short-ETF borrow fee stress monotonically reduces OOS annualized return on production snapshot
+    from pathlib import Path
+    db_src = Path(__file__).parent.parent / "data" / "agentos.db"
+    if db_src.exists():
+        ps = Store(str(db_src))
+        pf_frame = R.Frame(ps)
+        cands = PF.gather_tradable_candidates(ps, include_catalog=True, include_trials=False)
+        sel = [c for c in cands if c["spec"]["target"] == "ETF_HY_CURVE_FRONT_BROAD"][:1]
+        r0 = PF.simulate_walkforward_portfolio(pf_frame, sel, short_etf_borrow_bp_yr=0.0, regime_throttle=False)["metrics"]["out_of_sample"]
+        r50 = PF.simulate_walkforward_portfolio(pf_frame, sel, short_etf_borrow_bp_yr=50.0, regime_throttle=False)["metrics"]["out_of_sample"]
+        assert r50["ann_ret_pct"] < r0["ann_ret_pct"]
+        assert r50["ann_sharpe"] < r0["ann_sharpe"]
+
+
+def test_trace_pricing_event_study_and_curve_backtest(tmp_path):
+    """Offline test of FINRA TRACE bond history filtering, G-spread calculation, TMT refi event study, and curve backtest."""
+    from agentos import credit_desk as CD, etf as E, fundamentals as FN, refdata as RF, trace_pricing as TP
+    s = Store(str(tmp_path / "trace_test.db"))
+    E.ensure_schema(s)
+    s.executescript(C.SCHEMA + FN.SCHEMA + RF.SCHEMA + TP.SCHEMA)
+    s.x("INSERT INTO issuer_ref(cusip6,name,cls,sector,ticker,cik,sec_name,ig_mv,hy_mv) VALUES"
+        "('111111','POS TMT CO','HY','Communications','PTMT',81001,'POS TMT CO',0,5e6),"
+        "('222222','NEG TMT CO','HY','Communications','NTMT',81002,'NEG TMT CO',0,5e6)")
+    s.x("INSERT INTO issuer_fundamentals VALUES"
+        "(81001,'PTMT','POS TMT CO','2025-03-31','2025-05-01',5e9,2e8,5e8,4.5e9,1.2e9,3e8,4e8,3.75,4.0,2.0,0.08),"
+        "(81002,'NTMT','NEG TMT CO','2025-03-31','2025-05-01',5e9,2e8,2e8,4.8e9,8e8,4e8,-3e8,6.00,2.0,1.0,-0.06)")
+    s.x("INSERT INTO refi_events VALUES"
+        "(81001,'PTMT','POS TMT CO','2025-06-15','8-K','2.03','acc1','debt_issuance_refi','https://sec/1'),"
+        "(81002,'NTMT','NEG TMT CO','2025-06-15','8-K','2.03','acc2','debt_issuance_refi','https://sec/2')")
+    # Daily TRACE rows across 2025-05-01 .. 2025-09-30: PTMT rallies +3 pts (-60 bp G-spread); NTMT drops -4 pts (+90 bp)
+    dts = pd.bdate_range("2025-05-01", "2025-09-30")
+    trows = []
+    for d in dts:
+        ds = str(d.date())
+        frac = max(0.0, min(1.0, (d - pd.Timestamp("2025-06-15")).days / 60.0))
+        trows.append(("111111AA1", ds, "PTMT1", 95.0 + 3.0 * frac, 7.0 - 0.6 * frac, 4.0, 300.0 - 60.0 * frac, "CA", "test"))
+        trows.append(("111111BB2", ds, "PTMT2", 94.0 + 1.0 * frac, 7.4 - 0.2 * frac, 4.2, 320.0 - 20.0 * frac, "CA", "test"))
+        trows.append(("222222AA1", ds, "NTMT1", 90.0 - 4.0 * frac, 9.0 + 0.9 * frac, 4.0, 500.0 + 90.0 * frac, "CA", "test"))
+    s.x("INSERT INTO trace_bond_hist VALUES(?,?,?,?,?,?,?,?,?)", trows, many=True)
+    ev = TP.trace_tmt_refi_event_study(s)
+    assert ev["events_analyzed"] == 2
+    assert ev["by_cohort"]["positive_fcf_leveraged_tmt"]["mean_post_60d_gsp_bp"] < 0
+    assert ev["by_cohort"]["negative_fcf_tmt"]["mean_post_60d_gsp_bp"] > 0
+    bt = TP.trace_single_name_curve_backtest(s, [
+        {"ticker": "PTMT", "cls": "HY", "segment": "2s5s", "direction": "steepener (long front / short back)",
+         "front_cusip": "111111AA1", "back_cusip": "111111BB2", "cs01_ratio": 2.0}
+    ])
+    assert bt["pairs_tested"] == 1 and bt["results"][0]["net_sharpe_on_gross"] > 0
+
+
+def test_rolling_perturbation_leakage_and_dynamic_tenor_rolled_trace(tmp_path):
+    """Verify (1) rolling-date perturbation leakage check across multiple cutoffs (0.0 drift prior to each cutoff)
+    and (2) dynamic monthly tenor-rolled TRACE curve backtest rolls across CUSIPs with zero tenor drift."""
+    from agentos import etf as E, fundamentals as FN, portfolio as PF, refdata as RF, trace_pricing as TP
+    # 1. Dynamic tenor-rolled TRACE backtest across a 3-bond ladder (2023 matured -> 2026 -> 2030)
+    s = Store(str(tmp_path / "dyn_roll.db"))
+    E.ensure_schema(s)
+    s.executescript(C.SCHEMA + FN.SCHEMA + RF.SCHEMA + TP.SCHEMA)
+    # Seed maturities via nport_hold (2023-06-01, 2026-06-01, 2030-06-01)
+    s.x("INSERT INTO nport_hold VALUES"
+        "('HYG','2021-01-31','1248EPAA1',NULL,NULL,'TEST','23s',1000,1000,0.5,'2023-06-01',5.0,'DBT','CORP'),"
+        "('HYG','2021-01-31','1248EPBB2',NULL,NULL,'TEST','26s',1000,1000,0.5,'2026-06-01',5.5,'DBT','CORP'),"
+        "('HYG','2021-01-31','1248EPCC3',NULL,NULL,'TEST','30s',1000,1000,0.5,'2030-06-01',6.0,'DBT','CORP')")
+    dts = pd.bdate_range("2021-01-04", "2024-06-28")
+    trows = []
+    for i, d in enumerate(dts):
+        ds = str(d.date())
+        if d <= pd.Timestamp("2023-05-15"):
+            trows.append(("1248EPAA1", ds, "T23", 100.0 + 0.002 * i, 5.0, 2.0, 300.0, "CA", "test"))
+        trows.append(("1248EPBB2", ds, "T26", 99.0 + 0.001 * i, 5.5, 2.5, 300.0, "CA", "test"))
+        trows.append(("1248EPCC3", ds, "T30", 98.0 + 0.0005 * i, 6.0, 2.8, 320.0, "CA", "test"))
+    s.x("INSERT INTO trace_bond_hist VALUES(?,?,?,?,?,?,?,?,?)", trows, many=True)
+    dyn = TP.trace_dynamic_tenor_rolled_curve_backtest(
+        s, issuers=[{"ticker": "TEST", "cusip6": "1248EP", "cls": "HY"}], round_trip_tc_bp=40.0
+    )
+    assert dyn["issuers_tested"] == 1
+    row = dyn["by_issuer"][0]
+    assert row["rolls_executed"] >= 1 and row["unique_cusips_traded"] == 3
+    assert 1.0 <= row["mean_front_ttm_yr"] <= 4.0 and 4.5 <= row["mean_back_ttm_yr"] <= 9.5
+
+    # 2. Rolling-cutoff perturbation check on production snapshot (2019-01-01, 2021-01-01, 2023-01-01)
+    from pathlib import Path
+    db_src = Path(__file__).parent.parent / "data" / "agentos.db"
+    if db_src.exists():
+        ps = Store(str(db_src))
+        f_base = R.Frame(ps)
+        spec = {"target": "DGS2", "horizon": 20, "feature": "DGS2", "transform": "change", "window": 60, "direction": 1, "regime": None}
+        r_base, _ = R.daily_mtm_returns(f_base, spec, sample="all")
+        for cut_s in ("2019-01-01", "2021-01-01", "2023-01-01"):
+            cut_ts = pd.Timestamp(cut_s)
+            f_pert = R.Frame(ps)
+            f_pert.w = f_pert.w.copy()
+            f_pert.w.loc[cut_ts:] = f_pert.w.loc[cut_ts:] * 0.5 + 3.0
+            r_pert, _ = R.daily_mtm_returns(f_pert, spec, sample="all")
+            emb = cut_ts - pd.tseries.offsets.BDay(2)
+            diff = (r_base.loc[:emb] - r_pert.loc[:emb]).abs().max()
+            assert float(diff) == 0.0
+
+
+
+
+
+
+
 

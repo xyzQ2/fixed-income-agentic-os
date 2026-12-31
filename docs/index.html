@@ -66,9 +66,9 @@ html{scroll-behavior:smooth;scroll-padding-top:56px}
     <h1>An agentic fixed-income research desk built to survive costs and refuse overfitting</h1>
     <p class="dek">A five-agent research pod on one hash-chained, audited kernel turns Treasury, SOFR swap, primary dealer, TRACE, daily ETF YTW, SEC XBRL, and live catalyst feeds into net-of-cost hypotheses, cross-sectional alpha screens, and structured PM Trade Memos. Nothing counts as approved without named human sign-off.</p>
     <div class="figs">
-      <div><b>295+</b><span>point-in-time market, funding, swap &amp; TRACE series</span></div>
-      <div><b>36</b><span>daily HY, IG, CLO, CMBS, Loan &amp; iBonds ETFs (YTW)</span></div>
-      <div><b>7</b><span>binding statistical &amp; net-of-cost holdout gates</span></div>
+      <div><b>300</b><span>point-in-time market, funding, swap &amp; TRACE series</span></div>
+      <div><b>91,028</b><span>end-of-day FINRA TRACE closes (83 CUSIPs, 2021–2026)</span></div>
+      <div><b>7</b><span>binding statistical &amp; net-of-cost holdout gates (HAC &ge; 1.50)</span></div>
       <div><b>0</b><span>trading or order tools granted to any agent</span></div>
     </div>
   </div>
@@ -88,9 +88,9 @@ html{scroll-behavior:smooth;scroll-padding-top:56px}
   <thead><tr><th>Layer</th><th>Core Question</th><th>Implementation</th></tr></thead>
   <tbody>
   <tr><td>Data &amp; Market Plumbing</td><td>What are curves, repo funding, dealer capacity, and HY/CLO/CMBS spreads doing right now?</td><td>43 FRED series (11 UST tenors, TIPS, breakevens, Fed liquidity, BB/B/CCC OAS, SLOOS — with ALFRED initial-release vintages for revised macro series), Treasury.gov same-day par curve, NY Fed SOFR/repo dispersion &amp; Primary Dealer inventory, OFR Financial Stress Index (2000–present), DTCC credit &amp; USD SOFR OIS swaps, 7 FINRA TRACE datasets (195 series), 36 daily ETFs parsed on YTW with call-risk flags, and 18–24y ETF total-return histories.</td></tr>
-  <tr><td>Ratings, XBRL &amp; Catalysts</td><td>Which bonds are migrating across IG/HY, and which wide bonds are value traps?</td><td>0-day-lag ETF-implied rating tiers &amp; coverage-guarded Fallen Angel detector, SEC Rule 17g-7(b) NRSRO ROCR XML parser (statutory 12m/24m lag), strictly PIT SEC EDGAR <code>companyfacts</code> XBRL ratios &amp; share counts (<code>filed &lt;= as_of</code>), and live PIT Finnhub, Massive/Polygon, GDELT 2.0, X, and RSS feeds powering deterministic Value-Trap Audits.</td></tr>
-  <tr><td>Net-of-Cost Quant &amp; RV</td><td>Does a trade survive dynamic duration/convexity, carry, VIX-scaled costs, and multiple testing?</td><td>Declarative hypothesis DSL tested with per-series PIT publication lags, fixed <code>2021-01-01</code> OOS split, dynamic par-bond duration/convexity, default-adjusted credit carry, VIX-scaled transaction costs, phase-invariant daily-tranched P&amp;L + Newey-West HAC t-stats, Bonferroni hurdle, DSR, CSCV PBO, exact Black-Scholes-Merton (1974) Distance-to-Default solver, and cheap/rich HYG curve RV net of 45 bp cash bid-ask.</td></tr>
-  <tr><td>5-Agent Pod &amp; Governance</td><td>How do autonomous agents collaborate safely under SR 11-7 model-risk standards?</td><td>Anomaly, Catalyst/KG, Quant Researcher (IS only), Two-Pass Evaluator (OOS only), and Trade Structuring &amp; Brief agents emit structured Trade Memos with Walk-Forward Proof Cards and log immutable forward calls to <code>signal_ledger</code>. Enforced by SHA-256 hash-chained WORM audit logs (with coverage checks), portable lock-safe Postgres/TimescaleDB storage, spoof-proof RBAC Bearer auth, startup crash recovery, and revocable PM approvals.</td></tr>
+  <tr><td>Ratings, XBRL &amp; Catalysts</td><td>Which bonds are migrating across IG/HY, and which wide bonds are value traps?</td><td>Daily ETF-implied rating tiers &amp; coverage-guarded Fallen Angel detector (subject to month-end index rebalance cadence), SEC Rule 17g-7(b) NRSRO ROCR XML parser (statutory 12m/24m lag), strictly PIT SEC EDGAR <code>companyfacts</code> XBRL LTM ratios (<code>FY + YTD_cur - YTD_prior</code>, <code>filed &lt;= as_of</code>), and live PIT Finnhub, Massive/Polygon, GDELT 2.0, X, and RSS feeds powering experimental deterministic Value-Trap Screening Audits (failing closed to <code>UNKNOWN</code> when US-GAAP/8-K coverage is absent).</td></tr>
+  <tr><td>Net-of-Cost Quant &amp; RV</td><td>Does a trade survive dynamic duration/convexity, carry, VIX-scaled costs, and multiple testing?</td><td>Declarative hypothesis DSL tested with per-series PIT publication lags (incl. 2d OFR FSI &amp; daily TRACE), fixed <code>2021-01-01</code> OOS split, dynamic par-bond duration/convexity (DV01-neutral 2s10s), default-adjusted credit carry, VIX-scaled transaction costs (with sensitivity multipliers), daily-tranched P&amp;L + Newey-West HAC t-stats, Bonferroni &amp; online alpha-spending FWER hurdles, DSR, CSCV PBO, exact Black-Scholes-Merton (1974) Distance-to-Default solver, and cheap/rich HYG curve RV net of 45 bp spread bid-ask.</td></tr>
+  <tr><td>5-Agent Pod &amp; Governance</td><td>How do autonomous agents collaborate safely under SR 11-7 / SR 26-2 principles?</td><td>Anomaly, Catalyst/KG, Quant Researcher (IS only), Two-Pass Evaluator (OOS isolated in Pass 1; Pass 2 blind to OOS), and Trade Structuring &amp; Brief agents emit structured Trade Memos with Walk-Forward Proof Cards and log forward calls to <code>signal_ledger</code>. Informed by Federal Reserve SR 11-7 / SR 26-2 (April 2026) principles (noting SR 26-2 excludes GenAI/agentic AI from formal MRM scope while expecting enterprise controls), with tamper-evident SHA-256 hash-chained append-only audit logs, portable lock-safe Postgres/TimescaleDB storage, server-bound RBAC Bearer auth, startup crash recovery, and revocable PM approvals.</td></tr>
   </tbody></table></div>
 
 <div class="col">
@@ -112,24 +112,28 @@ html{scroll-behavior:smooth;scroll-padding-top:56px}
   <p>The zero-build web UI opens on pending human decisions and expands into live funding plumbing, HY term-structure spreads, Merton equity-to-credit divergence, net-of-cost curve RV, PIT SEC XBRL leverage screens, issuer value-trap dossiers, audited decision traces, and the bitemporal knowledge graph.</p>
 </div>
 <div class="wide">
-  <img class="shot" src="img/ui-overview.png" width="1440" alt="Overview page showing pending review queue with t-stat vs hurdle strip, desk metrics, latest IG/HY credit brief, and agentic audit metrics.">
-  <p class="cap">Overview. Pending human decisions sit at the top with a visual t-statistic vs hurdle strip, paired with the briefing agent's desk brief and quantitative agency metrics.</p>
-</div>
-<div class="wide" id="alpha">
-  <img class="shot" src="img/ui-alpha.png" width="1440" loading="lazy" alt="Alpha, RV and funding dashboard showing SOFR overnight and dispersion, 10Y and 30Y SOFR swap spreads, Primary Dealer HY inventory, iBonds 2027-2032 HY term structure, ETF-implied rating tiers, Merton divergence, cheap HYG curve RV net of 45 bp bid-ask, PIT SEC XBRL high-leverage screen, and 30-day 144A new issues.">
-  <p class="cap">Alpha, RV and funding. Live SOFR funding &amp; DTCC OIS swap spreads, Primary Dealer HY inventory, iBonds 2027–2032 HY term ladder, 0-day-lag ETF-implied rating tiers, Merton equity-to-credit divergence, HYG curve RV net of 45 bp cash bid-ask, PIT SEC XBRL leverage screen, and 30-day 144A primary supply.</p>
+  <img class="shot" src="img/ui-overview.png" width="1440" alt="Overview page showing pending hypothesis queue, 10 synced exploratory PM Trade Memos, desk metrics, latest IG/HY credit brief, and agentic audit metrics.">
+  <p class="cap">Overview. Pending human decisions and deduplicated exploratory PM Trade Memos sit at the top with RBAC review modals, paired with desk figures and agency metrics.</p>
 </div>
 <div class="wide">
-  <img class="shot" src="img/ui-credit.png" width="1440" loading="lazy" alt="Credit issuer lookup for CHTR showing HIGH value-trap risk, 18.12x PIT net leverage, 0.29x cash to ST-debt, SEC XBRL filing date, catalyst flags, ETF and N-PORT fund holdings, and SEC 8-K filings.">
-  <p class="cap">Credit &amp; Value-Trap Dossier. Looking up an issuer (e.g. CHTR) surfaces automated Value-Trap Risk scoring, strictly PIT SEC XBRL leverage &amp; liquidity, ETF-implied rating buckets, fund holdings across 36 ETFs &amp; N-PORT, 8-K filings, single-name CDS, and multi-source live news.</p>
+  <img class="shot" src="img/ui-portfolio.png" width="1440" loading="lazy" alt="Portfolio and regimes view showing borrow-adjusted 7-sleeve ERC multi-desk blotter, PIT macro regimes, orthogonal sleeves, TMT refinancing RV, and single-name credit curves.">
+  <p class="cap">Portfolio &amp; regimes. Exploratory expanding-window 7-sleeve ERC composite (+0.55 OOS SR net of 50 bp/yr short-ETF borrow; frozen for prospective tracking), live net key-rate DV01 + CS01 blotter, PIT macro regimes, TMT refinancing RV, and single-name credit curves.</p>
+</div>
+<div class="wide" id="alpha">
+  <img class="shot" src="img/ui-alpha.png" width="1440" loading="lazy" alt="Alpha, RV and funding dashboard showing 1W and 1M deltas on SOFR swap spreads and Primary Dealer HY inventory, interactive monthly credit spread changes by rating tier and HY overall, iBonds 2027-2032 HY term structure, ETF-implied rating tiers, BSM-Merton divergence, cheap HYG curve RV, PIT SEC XBRL high-leverage screen, and 30-day 144A new issues.">
+  <p class="cap">Alpha, RV and funding. Live SOFR funding, DTCC OIS swap spreads, and Primary Dealer HY inventory with 1W/1M deltas, an interactive D3 chart of monthly credit spread changes by rating tier &amp; HY overall, iBonds 2027–2032 HY term ladder, daily ETF-implied rating tiers (month-end index rebalances), BSM-Merton structural credit, HYG curve RV net of 45 bp spread hurdle, PIT SEC XBRL leverage screen, and 30-day 144A primary supply.</p>
+</div>
+<div class="wide">
+  <img class="shot" src="img/ui-signals.png" width="1440" loading="lazy" alt="Signals and markets view showing active hypothesis reading, forward live signal ledger, full market snapshot, 14-day theme pressure, and interactive spreads over time and LLM/model mispriced dislocations explorer.">
+  <p class="cap">Signals and markets. Live hypothesis readings, forward live signal ledger, full market snapshot (click any spread row to chart), 14-day news theme pressure, and an interactive D3 explorer for spreads over time (&plusmn;1.5&sigma; bands) and LLM/model-identified mispriced dislocations.</p>
+</div>
+<div class="wide">
+  <img class="shot" src="img/ui-credit.png" width="1440" loading="lazy" alt="Credit issuer lookup showing Value-Trap screening risk, PIT SEC XBRL net leverage and liquidity, filing date, catalyst flags, ETF and N-PORT fund holdings, and SEC 8-K filings.">
+  <p class="cap">Credit &amp; Value-Trap Dossier. Looking up an issuer (e.g. CHTR) surfaces experimental Value-Trap Risk scoring, strictly PIT SEC XBRL leverage &amp; liquidity, ETF-implied rating buckets, fund holdings across 36 ETFs &amp; N-PORT, 8-K filings, single-name CDS, and multi-source live news.</p>
 </div>
 <div class="wide">
   <img class="shot" src="img/ui-trials.png" width="1440" loading="lazy" alt="Hypotheses registry showing submitted specifications, t-statistics vs hurdle, holdout IC and spread, gate results, and review controls.">
   <p class="cap">Hypotheses. Every holdout submission logged alongside its deflated hurdle, net-of-cost gates, evaluator critique, and human decision state.</p>
-</div>
-<div class="wide">
-  <img class="shot" src="img/ui-signals.png" width="1440" loading="lazy" alt="Signals and markets view showing active hypothesis reading, full 11-tenor Treasury curve and macro snapshot, and 14-day theme pressure.">
-  <p class="cap">Signals and markets. Live hypothesis readings alongside the full 11-tenor Treasury curve, funding/credit snapshot, and 14-day news theme pressure.</p>
 </div>
 <div class="wide">
   <img class="shot" src="img/ui-run.png" width="1440" loading="lazy" alt="Research runs view with 5-agent pod launcher, run history, and live audited decision trace.">
@@ -150,19 +154,20 @@ html{scroll-behavior:smooth;scroll-padding-top:56px}
   <tr><td>Overfitting &amp; costs</td><td>Bonferroni hurdle rises with every IS test; fixed <code>2021-01-01</code> OOS split; single-use holdout; two-pass evaluator prevents holdout leakage; CSCV PBO, DSR, Newey-West HAC t-stats, and phase-invariant tranched net Sharpe gate with dynamic duration/convexity &amp; VIX-scaled costs.</td><td>Immutable <code>signal_ledger</code> records live forward calls to verify out-of-time performance past any LLM cutoff.</td></tr>
   <tr><td>Look-ahead &amp; revisions</td><td>Per-series PIT publication lags (1d market / 5d weekly macro / 7d Primary Dealers / 30d quarterly SLOOS) + ALFRED initial-release vintages; SEC XBRL fundamentals &amp; shares strictly filtered on <code>filed &lt;= as_of</code>; SEC 17g-7 statutory lags; live news/X excluded from backtests.</td><td>Fixed 8-K event panel uses surviving large issuers; daily ETF/XBRL snapshots accumulate forward.</td></tr>
   <tr><td>Unapproved or spoofed use</td><td>Constant-time Bearer RBAC (<code>viewer</code>/<code>reviewer</code>/<code>admin</code>) with server-side actor identity binding (blocks reviewer spoofing with <code>403</code>), compare-and-set + <b>revocable approvals</b>, startup orphan-run recovery, TrustedHost &amp; security headers.</td><td>Ready to wire to corporate SSO/OIDC in production VPC deployment.</td></tr>
-  <tr><td>Audit &amp; SR 11-7</td><td>Append-only database triggers plus <b>SHA-256 cryptographic hash chain</b> (<code>/api/audit/verify</code>) verifying both continuity and 100% row coverage, record/replay cassettes, and lock-safe portable Postgres + TimescaleDB backend.</td><td><code>migrate-pg</code> copies all 27 local SQLite tables directly to Postgres/TimescaleDB.</td></tr>
+  <tr><td>Audit &amp; MRM (SR 11-7 / SR 26-2)</td><td>Append-only database triggers plus <b>tamper-evident SHA-256 cryptographic hash chain</b> (<code>/api/audit/verify</code>) verifying both continuity and 100% row coverage, record/replay cassettes, and lock-safe portable Postgres + TimescaleDB backend.</td><td><code>migrate-pg</code> copies all 27 local SQLite tables directly to Postgres/TimescaleDB. True external WORM requires VPC S3 Object Lock.</td></tr>
   </tbody></table></div>
 
 <div class="col">
   <h2 id="agentic">Operational Proof &amp; Verification</h2>
   <p>Within each agent, the model—not hardcoded branching—decides which tool to invoke, which hypothesis to test, whether to submit or abstain, and when to stop. In recorded live cycles, the researcher avoided repeating prior dead ends, designed a 10Y control test to isolate front-end policy momentum, and abstained in two cycles rather than wasting the holdout.</p>
-  <p>An offline suite of <span class="ok">50 passing unit and integration tests</span> verifies every control deterministically without LLM API calls: DSL injection blocking, per-series PIT lags, fixed <code>2021-01-01</code> OOS split, embargo/holdout isolation, two-pass evaluator leakage guards, YTW/call-risk/144A parsing, NY Fed/Treasury/DTCC SOFR swap &amp; FINRA parsers, coverage-guarded Fallen Angel transitions, SEC 17g-7 statutory lags, PIT XBRL ratios &amp; shares, dynamic duration/convexity/VIX-scaled TC/tranched Sharpe/Newey-West HAC/DSR/CSCV PBO, exact Black-Scholes-Merton (1974) Distance-to-Default solver &amp; curve RV screens, Value-Trap Audits, Trade Memos, forward live signal ledger, SHA-256 audit chain continuity &amp; coverage checks, orphan-run crash recovery, spoof-proof RBAC/revocation, portable PostgresStore + SQL translation/migration, and Gemini/OpenAI-compat tool roundtrips.</p>
+  <p>An offline suite of <span class="ok">67 passing unit and integration tests</span> verifies software controls deterministically without LLM API calls (distinct from independent institutional model validation): DSL injection blocking, per-series PIT lags (incl. 2d OFR FSI), fixed <code>2021-01-01</code> OOS split, embargo/holdout isolation, two-pass evaluator direct-disclosure guards, YTW/call-risk/144A parsing, NY Fed/Treasury/DTCC SOFR swap &amp; FINRA parsers, coverage-guarded Fallen Angel transitions, SEC 17g-7 statutory lags, exact SEC XBRL LTM (<code>FY + YTD_cur - YTD_prior</code>) &amp; LTM FCF, dynamic duration/convexity (DV01-neutral 2s10s &amp; curve boxes), linear-curve front-leg roll-down cancellation, short-ETF borrow-fee stress monotonicity, daily FINRA TRACE G-spread event &amp; dynamic tenor-rolled curve backtests, rolling-cutoff code perturbation checks, fail-closed Value-Trap screening audits, deduplicated Trade Memos, forward live signal ledger, SHA-256 audit chain continuity &amp; coverage checks, orphan-run crash recovery, server-bound RBAC/revocation, portable PostgresStore, and Gemini/OpenAI-compat tool roundtrips.</p>
 
   <h2 id="run">Run It</h2>
 <pre>git clone &lt;repo-url&gt; &amp;&amp; cd fi-agentos
 python3 -m venv .venv &amp;&amp; source .venv/bin/activate &amp;&amp; pip install -r requirements.txt
 python3 -m agentos ingest                                  # download all PIT data &amp; snapshots
-python3 -m pytest -q                                       # 50 offline tests, zero API cost
+python3 -m pytest -q                                       # 67 offline tests, zero API cost
+python3 -m agentos recommendations --sync                  # sync deduplicated PM Trade Memos
 python3 -m agentos serve --port 8765                       # web UI at http://127.0.0.1:8765
 python3 -m agentos cycle --pod --submissions 3             # 5-agent pod (Gemini or Claude via .env)
 python3 -m agentos schedule --action install               # weekly Sunday 09:00 launchd schedule
