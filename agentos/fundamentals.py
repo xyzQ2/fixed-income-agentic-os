@@ -39,7 +39,6 @@ BS_TAGS = {
     "lt_debt": [
         "LongTermDebtNoncurrent",
         "LongTermDebtAndCapitalLeaseObligations",
-        "LongTermDebt",
         "LongTermNotesPayable",
     ],
     "st_debt": [
@@ -229,25 +228,27 @@ def parse_companyfacts(raw, cik, ticker=None, name=None):
     if not anchors:
         return []
 
-    def bs_val(kind, end, filed):
+    def bs_pick(kind, end, filed):
         cands = [r for r in bs[kind] if r[0] == end and r[2] <= filed]
         if not cands:
-            return None
+            return None, None
         cands.sort(key=lambda r: (r[5], -int(r[2].replace("-", ""))))
-        return cands[0][3]
+        return cands[0][3], cands[0][5]
 
     rows = []
-    # Keep the latest 24 filing snapshots per issuer (~6 years of quarterly history)
-    for period_end, filed in anchors[-24:]:
-        lt = bs_val("lt_debt", period_end, filed)
-        st = bs_val("st_debt", period_end, filed)
-        td_dir = bs_val("total_debt_direct", period_end, filed)
+    # Retain full multi-year PIT history (2018-present) rather than truncating comparative filing tuples
+    hist_anchors = [(pe, fl_d) for pe, fl_d in anchors if pe >= "2018-01-01"] or anchors[-48:]
+    for period_end, filed in hist_anchors:
+        lt, _ = bs_pick("lt_debt", period_end, filed)
+        st, _ = bs_pick("st_debt", period_end, filed)
+        td_dir, _ = bs_pick("total_debt_direct", period_end, filed)
         if lt is not None or st is not None:
             total_debt = (lt or 0.0) + (st or 0.0)
         else:
             total_debt = td_dir
-        cash_base = bs_val("cash", period_end, filed)
-        st_inv = bs_val("st_inv", period_end, filed)
+        cash_base, cash_prio = bs_pick("cash", period_end, filed)
+        # Do not add short-term investments if matched cash tag already includes them (priority 1)
+        st_inv, _ = (None, None) if cash_prio == 1 else bs_pick("st_inv", period_end, filed)
         cash = (cash_base or 0.0) + (st_inv or 0.0) if (cash_base is not None or st_inv is not None) else None
         if total_debt is None and cash is None:
             continue
@@ -255,13 +256,14 @@ def parse_companyfacts(raw, cik, ticker=None, name=None):
 
         ebit = _ltm_at(fl["ebit"], period_end, filed)
         da = _ltm_at(fl["da"], period_end, filed)
-        # Only compute LTM EBITDA when both EBIT and D&A are available (or if D&A is unavailable, do not mislabel EBIT as EBITDA)
+        # Only compute LTM EBITDA when both EBIT and D&A are available (do not mislabel EBIT as EBITDA)
         ltm_ebitda = (ebit + abs(da)) if (ebit is not None and da is not None) else None
         ltm_int = _ltm_at(fl["interest"], period_end, filed)
         ltm_int = abs(ltm_int) if ltm_int is not None else None
         cfo = _ltm_at(fl["cfo"], period_end, filed)
         capex = _ltm_at(fl["capex"], period_end, filed)
-        ltm_fcf = (cfo - abs(capex)) if (cfo is not None and capex is not None) else cfo
+        # Strictly require both CFO and CapEx (do not mislabel raw CFO as Free Cash Flow)
+        ltm_fcf = (cfo - abs(capex)) if (cfo is not None and capex is not None) else None
 
         net_lev = round(net_debt / ltm_ebitda, 2) if (net_debt is not None and ltm_ebitda and ltm_ebitda > 0) else None
         int_cov = round(ltm_ebitda / ltm_int, 2) if (ltm_ebitda is not None and ltm_int and ltm_int > 0) else None
@@ -300,7 +302,7 @@ def parse_company_shares(raw, cik):
             cur = by_anchor.get(key)
             if cur is None or prio < cur[0]:
                 by_anchor[key] = (prio, float(val))
-    anchors = sorted(by_anchor)[-24:]
+    anchors = [k for k in sorted(by_anchor) if k[0] >= "2018-01-01"] or sorted(by_anchor)[-48:]
     return [(int(cik), end, filed, by_anchor[(end, filed)][1]) for end, filed in anchors]
 
 
@@ -465,7 +467,9 @@ def fundamentals_as_of(store, cik, as_of="9999-12-31"):
         "fcf_to_debt": cur["fcf_to_debt"],
     }
     if prev and cur["net_leverage"] is not None and prev["net_leverage"] is not None:
-        out["leverage_chg_qoq"] = round(cur["net_leverage"] - prev["net_leverage"], 2)
+        gap_days = (pd.Timestamp(cur["period_end"]) - pd.Timestamp(prev["period_end"])).days
+        if 45 <= gap_days <= 185:
+            out["leverage_chg_qoq"] = round(cur["net_leverage"] - prev["net_leverage"], 2)
     return out
 
 
@@ -499,9 +503,10 @@ def leverage_screen(store, cls=None, top=15):
                 dedup.append(r)
         if dedup:
             latest_rows.append(dedup[0])
-            levs = [x["net_leverage"] for x in dedup if x["net_leverage"] is not None]
-            if len(levs) >= 2:
-                deltas[cik] = round(levs[0] - levs[1], 2)
+            if len(dedup) >= 2 and dedup[0]["net_leverage"] is not None and dedup[1]["net_leverage"] is not None:
+                gap_days = (pd.Timestamp(dedup[0]["period_end"]) - pd.Timestamp(dedup[1]["period_end"])).days
+                if 45 <= gap_days <= 185:
+                    deltas[cik] = round(dedup[0]["net_leverage"] - dedup[1]["net_leverage"], 2)
     df = pd.DataFrame(latest_rows)
     df["lev_chg"] = df["cik"].map(deltas)
     fmt = lambda z: [{

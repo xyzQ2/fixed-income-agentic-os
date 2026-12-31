@@ -431,20 +431,21 @@ def value_trap_audit(store, query):
         flags.append(f"tight_liquidity (cash/ST-debt={fn['cash_st_debt']}x)")
 
     # Market-implied credit distress check: non-callable secondary spread >= 1000 bp, OR low dollar price
-    # (< 70) paired with wide credit spread (>= 500 bp) — avoids falsely flagging low-coupon 30Y IG bonds.
+    # (< 70) paired with wide credit spread (>= 500 bp) ON THE SAME BOND — avoids falsely flagging low-coupon 30Y IG bonds.
     c6 = (prof.get("issuer") or {}).get("cusip6")
     mkt_distressed = False
     if c6 and store.has_table("bond_spread_hist"):
         br = store.q(
-            "SELECT avg(spread_bp) sp, max(spread_bp) max_sp, min(price) min_px FROM bond_spread_hist "
+            "SELECT avg(spread_bp) sp, min(price) min_px, "
+            "max(CASE WHEN price < 70.0 AND spread_bp >= 500.0 THEN 1 ELSE 0 END) same_bond_dist "
+            "FROM bond_spread_hist "
             "WHERE substr(cusip,1,6)=? AND call_risk=0 AND asof=(SELECT max(asof) FROM bond_spread_hist)",
             (c6,),
         )
         if br and br[0]["sp"] is not None:
             sp_val = float(br[0]["sp"])
-            max_sp = float(br[0]["max_sp"] or sp_val)
             min_px = float(br[0]["min_px"]) if br[0]["min_px"] is not None else 100.0
-            if sp_val >= 1000.0 or (min_px < 70.0 and max_sp >= 500.0):
+            if sp_val >= 1000.0 or int(br[0]["same_bond_dist"] or 0) == 1:
                 mkt_distressed = True
                 flags.append(f"distressed_market_pricing (avg_sp={sp_val:.0f}bp, min_px={min_px:.1f})")
 
@@ -702,11 +703,17 @@ def record_live_ledger(store, frame):
         pos = float(row["position"])
         meta = R.TARGET_META.get(spec["target"], {"kind": "rate_pct", "duration": 1.0, "tc_bp": 0.0})
         is_tr = meta["kind"] == "tr_index"
-        dur = float(frame.duration_series(spec["target"]).loc[dt]) if dt in frame.w.index else float(meta["duration"])
-        tc = float(frame.tc_series(spec["target"]).loc[dt]) if dt in frame.w.index else float(meta["tc_bp"])
-        carry = float(frame.carry_series(spec["target"], h).loc[dt]) if dt in frame.w.index else 0.0
+        is_ml = bool(meta.get("multi_leg", False))
+        dur_v = frame.duration_series(spec["target"]).loc[dt] if dt in frame.w.index else meta["duration"]
+        dur = float(dur_v) if pd.notna(dur_v) else float(meta["duration"])
+        conv_v = frame.convexity_series(spec["target"]).loc[dt] if dt in frame.w.index else 0.0
+        conv = float(conv_v) if pd.notna(conv_v) else (dur * (dur + 1.0))
+        tc_v = frame.tc_series(spec["target"]).loc[dt] if dt in frame.w.index else meta["tc_bp"]
+        tc = float(tc_v) if pd.notna(tc_v) else float(meta["tc_bp"])
+        carry_v = frame.carry_series(spec["target"], h).loc[dt] if dt in frame.w.index else 0.0
+        carry = float(carry_v) if pd.notna(carry_v) else 0.0
         c_bp = 0.0 if is_tr else (-pos * carry)
-        conv_bp = 0.0 if is_tr else (-pos * 0.5 * dur * (dur + 1.0) * (dy ** 2) / 10000.0)
+        conv_bp = 0.0 if (is_tr or is_ml) else (-pos * 0.5 * conv * (dy ** 2) / 10000.0)
         fwd_bp = round(pos * dy * dur + conv_bp + c_bp, 2)
         net_bp = round(fwd_bp - (2.0 * tc if pos != 0 else 0.0), 2)
         store.update("UPDATE signal_ledger SET fwd_ret_bp=?, net_ret_bp=? WHERE date=? AND trial_id=? AND net_ret_bp IS NULL",

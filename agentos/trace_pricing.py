@@ -226,6 +226,64 @@ def _maturity_map(store):
     return mat
 
 
+def _coupon_map(store):
+    """Lookup exact contractual coupon rate (% of par) per CUSIP from nport_hold, etf_hold, and trace_bond_detail."""
+    cpn = {}
+    if store.has_table("nport_hold"):
+        for r in store.q("SELECT cusip, max(coupon) c FROM nport_hold WHERE coupon IS NOT NULL AND coupon > 0 AND coupon < 30 GROUP BY cusip"):
+            if r["cusip"] and r["c"] is not None:
+                cpn[r["cusip"].strip().upper()] = float(r["c"])
+    if store.has_table("etf_hold"):
+        for r in store.q("SELECT cusip, max(coupon) c FROM etf_hold WHERE coupon IS NOT NULL AND coupon > 0 AND coupon < 30 GROUP BY cusip"):
+            if r["cusip"] and r["c"] is not None:
+                cpn.setdefault(r["cusip"].strip().upper(), float(r["c"]))
+    if store.has_table("trace_bond_detail"):
+        for r in store.q("SELECT cusip, coupon FROM trace_bond_detail WHERE coupon IS NOT NULL AND coupon > 0 AND coupon < 30"):
+            cpn[r["cusip"].strip().upper()] = float(r["coupon"])
+    return cpn
+
+
+def _funding_series(store):
+    """Return strictly lagged PIT daily overnight funding rate (% per annum: SOFR fallback DFF)."""
+    if not store.has_table("series"):
+        return pd.Series(dtype=float)
+    sofr_r = store.q("SELECT date, value FROM series WHERE sid='SOFR' AND date >= '2020-01-01' ORDER BY date")
+    dff_r = store.q("SELECT date, value FROM series WHERE sid='DFF' AND date >= '2020-01-01' ORDER BY date")
+    s_sofr = pd.Series({r["date"]: float(r["value"]) for r in sofr_r}, dtype=float) if sofr_r else pd.Series(dtype=float)
+    s_dff = pd.Series({r["date"]: float(r["value"]) for r in dff_r}, dtype=float) if dff_r else pd.Series(dtype=float)
+    comb = s_sofr.combine_first(s_dff).sort_index()
+    if comb.empty:
+        return comb
+    comb.index = pd.to_datetime(comb.index)
+    # Shift 1 observation so funding on date t uses strictly prior-day rate
+    return comb.shift(1).ffill()
+
+
+def _bond_excess_returns(j, px_col, yld_col, cpn_pct, fund_s, fallback_yld=6.0):
+    """Compute exact funded excess total return per print interval on real TRACE closes:
+      r_excess = (P_t / P_{t-1} - 1) + (coupon_pct / P_{t-1}) * (dt_days / 365) - (sofr_{t-1}/100) * (dt_days / 365)
+    Uses actual contractual coupon (avoiding YTM pull-to-par double-counting) and deducts lagged SOFR/DFF funding.
+    """
+    dts = pd.to_datetime(j.index)
+    dt_days = pd.Series(dts, index=j.index).diff().dt.days.clip(lower=1, upper=45)
+    p_prev = j[px_col].shift(1)
+    px_ret = j[px_col] / p_prev - 1.0
+    if cpn_pct is not None and cpn_pct > 0:
+        # Exact current yield: $coupon per $100 par divided by prior clean price
+        cpn_carry = (float(cpn_pct) / p_prev) * (dt_days / 365.0)
+    else:
+        # Fallback only if contractual coupon unavailable (unit tests): use conservative par-equivalent coupon
+        y_prev = j[yld_col].shift(1).fillna(fallback_yld).clip(lower=0.0, upper=12.0)
+        cpn_carry = (y_prev / 100.0) * (dt_days / 365.0)
+    if fund_s is not None and not fund_s.empty:
+        idx_f = fund_s.index.searchsorted(dts, side="right") - 1
+        rates = np.where(idx_f >= 0, fund_s.values[np.clip(idx_f, 0, len(fund_s) - 1)], 0.0)
+        r_fund = pd.Series(rates, index=j.index) / 100.0 * (dt_days / 365.0)
+    else:
+        r_fund = 0.0
+    return px_ret + cpn_carry - r_fund
+
+
 def _parse_detail_row(cusip, raw):
     data = (raw.get("outputs") or [{}])[0].get("data") if isinstance(raw, dict) else None
     if not isinstance(data, dict) or not data:
@@ -414,13 +472,14 @@ def trace_tmt_refi_event_study(store):
 
     hyg_rows = store.q("SELECT date, adj_close FROM etf_price_hist WHERE fund='HYG' ORDER BY date")
     hyg = pd.Series({pd.Timestamp(x["date"]): float(x["adj_close"]) for x in hyg_rows}).sort_index() if hyg_rows else pd.Series(dtype=float)
+    cpn_map = _coupon_map(store)
 
     def _hyg_ret(d0, d1):
-        if hyg.empty:
-            return 0.0
+        if hyg.empty or d0 < hyg.index[0] - pd.Timedelta(days=5) or d1 > hyg.index[-1] + pd.Timedelta(days=5):
+            return None
         p0 = min(max(0, hyg.index.searchsorted(d0)), len(hyg) - 1)
         p1 = min(max(0, hyg.index.searchsorted(d1)), len(hyg) - 1)
-        return float(hyg.iloc[p1] / hyg.iloc[p0] - 1.0) * 100.0 if hyg.iloc[p0] > 0 else 0.0
+        return float(hyg.iloc[p1] / hyg.iloc[p0] - 1.0) * 100.0 if hyg.iloc[p0] > 0 else None
 
     evs = store.q("SELECT cik, ticker, issuer, filed FROM refi_events WHERE kind='debt_issuance_refi' ORDER BY filed ASC")
     results = []
@@ -438,7 +497,8 @@ def trace_tmt_refi_event_study(store):
         pre20_gsp, post20_gsp, post60_gsp = [], [], []
 
         for c, df_c in panel[cik].items():
-            ev_obs = _nearest_obs(df_c, dt, -10, 3, pick="last")
+            # Strictly pre-filing / filing-day close [-10, 0]: zero post-filing bleed into pre-event anchor
+            ev_obs = _nearest_obs(df_c, dt, -10, 0, pick="last")
             p20_obs = _nearest_obs(df_c, dt, 18, 42, pick="closest")
             if ev_obs is None or p20_obs is None:
                 continue
@@ -446,8 +506,13 @@ def trace_tmt_refi_event_study(store):
             d_20, p_20 = p20_obs.name, float(p20_obs["price"])
             if p_ev <= 20.0:
                 continue
+            cpn = cpn_map.get(c.strip().upper())
+            # Bond total return (price + coupon accrual) vs dividend-reinvested HYG adj_close
+            acc20 = (float(cpn) / p_ev) * ((d_20 - d_ev).days / 365.0) * 100.0 if cpn else 0.0
             post20_pts.append(p_20 - p_ev)
-            post20_ex_hyg.append((p_20 / p_ev - 1.0) * 100.0 - _hyg_ret(d_ev, d_20))
+            hr20 = _hyg_ret(d_ev, d_20)
+            if hr20 is not None:
+                post20_ex_hyg.append((p_20 / p_ev - 1.0) * 100.0 + acc20 - hr20)
             if pd.notna(ev_obs["g_spread_bp"]) and pd.notna(p20_obs["g_spread_bp"]):
                 post20_gsp.append(float(p20_obs["g_spread_bp"]) - float(ev_obs["g_spread_bp"]))
 
@@ -460,8 +525,11 @@ def trace_tmt_refi_event_study(store):
             p60_obs = _nearest_obs(df_c, dt, 55, 105, pick="closest")
             if p60_obs is not None and float(p60_obs["price"]) > 20.0:
                 d_60, p_60 = p60_obs.name, float(p60_obs["price"])
+                acc60 = (float(cpn) / p_ev) * ((d_60 - d_ev).days / 365.0) * 100.0 if cpn else 0.0
                 post60_pts.append(p_60 - p_ev)
-                post60_ex_hyg.append((p_60 / p_ev - 1.0) * 100.0 - _hyg_ret(d_ev, d_60))
+                hr60 = _hyg_ret(d_ev, d_60)
+                if hr60 is not None:
+                    post60_ex_hyg.append((p_60 / p_ev - 1.0) * 100.0 + acc60 - hr60)
                 if pd.notna(ev_obs["g_spread_bp"]) and pd.notna(p60_obs["g_spread_bp"]):
                     post60_gsp.append(float(p60_obs["g_spread_bp"]) - float(ev_obs["g_spread_bp"]))
 
@@ -488,7 +556,7 @@ def trace_tmt_refi_event_study(store):
             "pre_20d_pts": round(float(np.median(pre20_pts)), 2) if pre20_pts else None,
             "post_20d_pts": round(float(np.median(post20_pts)), 2),
             "post_60d_pts": round(float(np.median(post60_pts)), 2) if post60_pts else None,
-            "post_20d_ex_hyg_pct": round(float(np.median(post20_ex_hyg)), 2),
+            "post_20d_ex_hyg_pct": round(float(np.median(post20_ex_hyg)), 2) if post20_ex_hyg else None,
             "post_60d_ex_hyg_pct": round(float(np.median(post60_ex_hyg)), 2) if post60_ex_hyg else None,
             "pre_20d_gsp_chg_bp": round(float(np.median(pre20_gsp)), 1) if pre20_gsp else None,
             "post_20d_gsp_chg_bp": round(float(np.median(post20_gsp)), 1) if post20_gsp else None,
@@ -548,6 +616,8 @@ def trace_single_name_curve_backtest(store, pairs, round_trip_tc_bp=40.0):
     if not store.has_table("trace_bond_hist") or not pairs:
         return {"pairs_tested": 0, "results": []}
 
+    cpn_map = _coupon_map(store)
+    fund_s = _funding_series(store)
     out = []
     steep_daily = {}
     for p in pairs:
@@ -564,24 +634,26 @@ def trace_single_name_curve_backtest(store, pairs, round_trip_tc_bp=40.0):
 
         cs01 = float(p.get("cs01_ratio", 1.5))
         is_steep = "steepener" in str(p.get("direction", "")).lower()
-        # Daily total return (%) on each bond: price return + daily yield accrual (approx coupon/price carry)
-        rf = j["price_f"].pct_change() + (j["yield_pct_f"].shift(1).fillna(j["yield_pct_f"].median() or 6.0) / 100.0 / 252.0)
-        rb = j["price_b"].pct_change() + (j["yield_pct_b"].shift(1).fillna(j["yield_pct_b"].median() or 6.0) / 100.0 / 252.0)
-        # CS01-neutral return per $1 of GROSS notional = (cs01 * rf - rb) / (1 + cs01) for steepener
+        # Self-financing excess total return on each bond: price return + contractual coupon carry - lagged SOFR/DFF funding
+        rf = _bond_excess_returns(j, "price_f", "yield_pct_f", cpn_map.get(fc), fund_s)
+        rb = _bond_excess_returns(j, "price_b", "yield_pct_b", cpn_map.get(bc), fund_s)
+        # CS01-neutral self-financing return per $1 of GROSS notional = (cs01 * rf - rb) / (1 + cs01) for steepener
         gross_denom = 1.0 + cs01
         raw_ret = ((cs01 * rf - rb) / gross_denom) if is_steep else ((rb - cs01 * rf) / gross_denom)
         raw_ret = raw_ret.dropna()
-        # Deduct amortized round-trip cash bid-ask cost across the observed holding span (conservative 1x round-trip/yr)
-        daily_tc = (float(round_trip_tc_bp) / 10000.0) / 252.0
-        net_ret = raw_ret - daily_tc
+        # Deduct amortized round-trip cash bid-ask cost across actual elapsed calendar span (1x round-trip/yr)
+        dts_r = pd.to_datetime(raw_ret.index)
+        dt_days_r = pd.Series(dts_r, index=raw_ret.index).diff().dt.days.fillna(1).clip(lower=1, upper=45)
+        net_ret = raw_ret - (float(round_trip_tc_bp) / 10000.0) * (dt_days_r / 365.0)
         if len(net_ret) < 25 or float(net_ret.std()) <= 1e-12:
             continue
         if is_steep:
             steep_daily[p["ticker"]] = net_ret
-
-        ann_ret = float(net_ret.mean() * 252.0 * 100.0)
-        ann_vol = float(net_ret.std() * math.sqrt(252.0) * 100.0)
-        sh = float(net_ret.mean() / net_ret.std() * math.sqrt(252.0))
+        span_yr = max(0.1, (dts_r[-1] - dts_r[0]).days / 365.25)
+        obs_per_yr = len(net_ret) / span_yr
+        ann_ret = float(net_ret.mean() * obs_per_yr * 100.0)
+        ann_vol = float(net_ret.std() * math.sqrt(obs_per_yr) * 100.0)
+        sh = float(net_ret.mean() / net_ret.std() * math.sqrt(obs_per_yr))
         eq = net_ret.cumsum() * 10000.0
         mdd_bp = float((eq - eq.cummax()).min())
         slope_s = (j["g_spread_bp_b"] - j["g_spread_bp_f"]).dropna()
@@ -689,6 +761,8 @@ def trace_dynamic_tenor_rolled_curve_backtest(store, issuers=None, round_trip_tc
         ]
 
     mat_map = _maturity_map(store)
+    cpn_map = _coupon_map(store)
+    fund_s = _funding_series(store)
     from . import research as R
 
     def _par_mod_dur(yld_pct, ttm_yr):
@@ -734,6 +808,7 @@ def trace_dynamic_tenor_rolled_curve_backtest(store, issuers=None, round_trip_tc
 
         def _run_mode(pit_distress_gate=False):
             prev_pair = None
+            prev_last_row = None
             rolls = 0
             months_active = 0
             months_gated_out = 0
@@ -767,6 +842,7 @@ def trace_dynamic_tenor_rolled_curve_backtest(store, issuers=None, round_trip_tc
                 backs = [x for x in cands if back_ttm[0] <= x["ttm"] <= back_ttm[1]]
                 if not fronts or not backs:
                     prev_pair = None
+                    prev_last_row = None
                     continue
                 # Pick front closest to 2.0y and back closest to 6.0y with >= min_ttm_gap
                 fronts.sort(key=lambda x: abs(x["ttm"] - 2.0))
@@ -781,6 +857,7 @@ def trace_dynamic_tenor_rolled_curve_backtest(store, issuers=None, round_trip_tc
                         break
                 if not chosen:
                     prev_pair = None
+                    prev_last_row = None
                     continue
 
                 f_c, b_c = chosen
@@ -790,34 +867,44 @@ def trace_dynamic_tenor_rolled_curve_backtest(store, issuers=None, round_trip_tc
                     if f_dist or b_dist:
                         months_gated_out += 1
                         prev_pair = None
+                        prev_last_row = None
                         continue
 
                 df_f = dfs[f_c["cusip"]].loc[(dfs[f_c["cusip"]].index >= m_start) & (dfs[f_c["cusip"]].index < m_end)]
                 df_b = dfs[b_c["cusip"]].loc[(dfs[b_c["cusip"]].index >= m_start) & (dfs[b_c["cusip"]].index < m_end)]
                 j = df_f.join(df_b, lsuffix="_f", rsuffix="_b", how="inner")
-                if len(j) < 2:
+                pair_id = (f_c["cusip"], b_c["cusip"])
+                # Preserve continuous month-boundary return when the pair did NOT roll across month end
+                if pair_id == prev_pair and prev_last_row is not None and not j.empty:
+                    j_calc = pd.concat([prev_last_row, j])
+                    j_calc = j_calc[~j_calc.index.duplicated(keep="last")]
+                else:
+                    j_calc = j
+                if len(j_calc) < 2:
                     continue
 
                 d_f = _par_mod_dur(f_c["yld"], f_c["ttm"])
                 d_b = _par_mod_dur(b_c["yld"], b_c["ttm"])
                 cs01 = min(4.0, max(1.0, d_b / max(0.5, d_f)))
-                rf = j["price_f"].pct_change() + (j["yield_pct_f"].shift(1).fillna(f_c["yld"]) / 100.0 / 252.0)
-                rb = j["price_b"].pct_change() + (j["yield_pct_b"].shift(1).fillna(b_c["yld"]) / 100.0 / 252.0)
-                # CS01-neutral steepener per $1 of GROSS notional
+                # Exact contractual coupon current yield minus lagged SOFR/DFF financing on both legs (zero pull-to-par double-counting)
+                rf = _bond_excess_returns(j_calc, "price_f", "yield_pct_f", cpn_map.get(f_c["cusip"]), fund_s, fallback_yld=f_c["yld"])
+                rb = _bond_excess_returns(j_calc, "price_b", "yield_pct_b", cpn_map.get(b_c["cusip"]), fund_s, fallback_yld=b_c["yld"])
+                # Self-financing CS01-neutral steepener per $1 of GROSS notional
                 r_m = ((cs01 * rf - rb) / (1.0 + cs01)).dropna()
                 if r_m.empty:
                     continue
 
                 # Charge explicit roll TC on gross notional whenever either CUSIP changes
-                pair_id = (f_c["cusip"], b_c["cusip"])
                 if prev_pair is None:
                     r_m.iloc[0] -= (float(round_trip_tc_bp) / 2.0) / 10000.0  # one-way entry cost
                 elif pair_id != prev_pair:
-                    n_changed = int(pair_id[0] != prev_pair[0]) + int(pair_id[1] != prev_pair[1])
-                    # Half round-trip per changed leg = 0.5 * n_changed * round_trip_tc_bp
-                    r_m.iloc[0] -= (0.5 * n_changed * float(round_trip_tc_bp)) / 10000.0
+                    w_f = cs01 / (1.0 + cs01)
+                    w_b = 1.0 / (1.0 + cs01)
+                    changed_wt = (w_f if pair_id[0] != prev_pair[0] else 0.0) + (w_b if pair_id[1] != prev_pair[1] else 0.0)
+                    r_m.iloc[0] -= (changed_wt * float(round_trip_tc_bp)) / 10000.0
                     rolls += 1
                 prev_pair = pair_id
+                prev_last_row = j.iloc[[-1]]
                 months_active += 1
                 used_cusips.update(pair_id)
                 front_ttms.append(f_c["ttm"]); back_ttms.append(b_c["ttm"])

@@ -1,6 +1,6 @@
 """SQLite store: time series, documents, bitemporal knowledge graph, trial registry, trade memos, runs,
 and a cryptographically hash-chained append-only audit log."""
-import hashlib, json, sqlite3, threading, time
+import hashlib, json, re, sqlite3, threading, time
 from pathlib import Path
 
 SCHEMA = """
@@ -46,9 +46,11 @@ def _row_hash(prev_hash, audit_id, run_id, agent, kind, payload, ts):
 class Store:
     def __init__(self, path):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(path, check_same_thread=False)
+        self.db = sqlite3.connect(path, check_same_thread=False, timeout=10.0)
         self.db.row_factory = sqlite3.Row
         self.lock = threading.Lock()  # one writer; API threads + background cycle share the connection
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.execute("PRAGMA busy_timeout=10000")
         self.db.executescript(SCHEMA)
 
     def q(self, sql, args=()):
@@ -79,6 +81,8 @@ class Store:
 
     def table_columns(self, name):
         """Return set of column names for table `name` (portable with PostgresStore)."""
+        if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", str(name)):
+            raise ValueError(f"invalid table identifier: {name!r}")
         return {r["name"] for r in self.q(f"PRAGMA table_info({name})")}
 
     def recover_orphaned_runs(self):
@@ -95,15 +99,20 @@ class Store:
         payload_s = json.dumps(payload, default=str)
         ts = now()
         with self.lock:
-            prev = self.db.execute("SELECT row_hash FROM audit_chain ORDER BY audit_id DESC LIMIT 1").fetchone()
-            prev_h = prev["row_hash"] if prev else "GENESIS"
-            cur = self.db.execute("INSERT INTO audit(run_id,agent,kind,payload,ts) VALUES(?,?,?,?,?)",
-                                  (run_id, agent, kind, payload_s, ts))
-            aid = cur.lastrowid
-            h = _row_hash(prev_h, aid, run_id, agent, kind, payload_s, ts)
-            self.db.execute("INSERT INTO audit_chain(audit_id,prev_hash,row_hash) VALUES(?,?,?)", (aid, prev_h, h))
-            self.db.commit()
-            return aid
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                prev = self.db.execute("SELECT row_hash FROM audit_chain ORDER BY audit_id DESC LIMIT 1").fetchone()
+                prev_h = prev["row_hash"] if prev else "GENESIS"
+                cur = self.db.execute("INSERT INTO audit(run_id,agent,kind,payload,ts) VALUES(?,?,?,?,?)",
+                                      (run_id, agent, kind, payload_s, ts))
+                aid = cur.lastrowid
+                h = _row_hash(prev_h, aid, run_id, agent, kind, payload_s, ts)
+                self.db.execute("INSERT INTO audit_chain(audit_id,prev_hash,row_hash) VALUES(?,?,?)", (aid, prev_h, h))
+                self.db.commit()
+                return aid
+            except Exception:
+                self.db.rollback()
+                raise
 
     def verify_audit_chain(self):
         """Verify cryptographic SHA-256 continuity AND full coverage across all audit rows."""

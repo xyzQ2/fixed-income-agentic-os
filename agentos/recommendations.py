@@ -57,7 +57,8 @@ def generate_desk_recommendations(store, frame, max_curves=3, max_tmt=2):
     cp = port.get("composite_performance") or {}
     is_m = cp.get("in_sample") or {}
     oos_m = cp.get("out_of_sample") or {}
-    tc2 = (cp.get("tc_sensitivity_oos") or {}).get("2.0x_tc") or {}
+    tc_map = cp.get("tc_sensitivity_oos") or {}
+    tc2 = tc_map.get("2.0x_tc_50bp_borrow") or tc_map.get("2.0x_tc") or {}
     reg = (port.get("regime") or {}).get("current") or {}
 
     # 1. Archetype 1: Multi-Desk ERC Net Key-Rate DV01 Rebalance (backtested 1976-2026)
@@ -103,6 +104,24 @@ def generate_desk_recommendations(store, frame, max_curves=3, max_tmt=2):
     })
 
     # 2. Archetype 2: Duration-Matched Credit ETF Curve & Loan Carry Sleeves (backtested 2009-2026)
+    def _directed_etf_legs(tg_key, pos_val):
+        base_legs = _ETF_HEDGE_LEGS[tg_key]
+        if abs(float(pos_val or 0.0)) < 0.1:
+            return [{"role": "flat", "instrument": tg_key, "weight": "0.00x (signal neutral)"}]
+        if float(pos_val) > 0:
+            return base_legs
+        flipped = []
+        for lg in base_legs:
+            r = lg["role"]
+            new_r = "short_leg" if r == "long_leg" else ("long_leg" if r == "short_leg" else r)
+            w = lg["weight"]
+            if w.startswith("+"):
+                w = "-" + w[1:]
+            elif w.startswith("-"):
+                w = "+" + w[1:]
+            flipped.append({**lg, "role": new_r, "weight": w})
+        return flipped
+
     for sl in port.get("selected_sleeves") or []:
         tg = sl["target"]
         if tg not in _ETF_HEDGE_LEGS:
@@ -114,7 +133,7 @@ def generate_desk_recommendations(store, frame, max_curves=3, max_tmt=2):
             "validation_status": "walk_forward_backtested_2009_2026",
             "title": f"[Credit ETF] {sl['instrument']} — {sl['live_direction']}",
             "as_of": as_of,
-            "legs": _ETF_HEDGE_LEGS[tg],
+            "legs": _directed_etf_legs(tg, sl.get("live_tranched_pos", 1.0)),
             "hedge_ratio": f"Self-financing modified-duration matched (gross TC model {meta.get('tc_bp')} bp one-way; note short ETF borrow fee ~30-75 bp/yr)",
             "entry_exit": {
                 "as_of": as_of,

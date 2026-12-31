@@ -233,7 +233,10 @@ def single_name_credit_curves(store, sector=None, min_bonds=3, limit=40, perform
                 m_back = slope / (db - df)
                 roll_bp = db * m_back
                 outright_cr_bp = round(sb + roll_bp, 1)
-                cs01_ratio = db / df
+                # Use the exact representative CUSIP durations for executable CS01 weighting (not bucket medians)
+                df_rep = float(rf_b["mod_duration"]) if (rf_b and rf_b.get("mod_duration")) else float(df)
+                db_rep = float(rb_b["mod_duration"]) if (rb_b and rb_b.get("mod_duration")) else float(db)
+                cs01_ratio = db_rep / max(0.5, df_rep)
                 sp_ratio = max(sb, sf) / max(20.0, min(sb, sf))
                 max_slope = 90.0 if rbucket == "IG" else 180.0
                 is_pari_passu = (abs(slope) <= max_slope and sp_ratio <= 1.85)
@@ -343,15 +346,17 @@ def single_name_credit_curves(store, sector=None, min_bonds=3, limit=40, perform
     )
 
     # Run deterministic Value-Trap Audit on top performing curve candidates so HIGH/UNKNOWN traps are separated
-    audited_keys = set()
+    # Cache by key in a dict so shared-ticker entries across rating buckets/CUSIP6s all receive their audited risk
+    audited_cache = {}
     for grp in (steep_roll[:audit_top], dv01_trades[:audit_top], boxes[:audit_top]):
         for c in grp:
             q = c.get("ticker") or c.get("cusip6")
-            if not q or q in audited_keys:
+            if not q:
                 continue
-            audited_keys.add(q)
-            vt = A.value_trap_audit(store, q)
-            c["value_trap_risk"] = vt.get("value_trap_risk", "UNKNOWN") if "note" not in vt else "UNKNOWN"
+            if q not in audited_cache:
+                vt = A.value_trap_audit(store, q)
+                audited_cache[q] = vt.get("value_trap_risk", "UNKNOWN") if "note" not in vt else "UNKNOWN"
+            c["value_trap_risk"] = audited_cache[q]
 
     performing_recs = [c for c in dv01_trades[:audit_top] if c.get("value_trap_risk") in ("LOW", "MODERATE")]
     performing_boxes = [c for c in boxes[:audit_top] if c.get("value_trap_risk") in ("LOW", "MODERATE")]
@@ -403,12 +408,13 @@ def tmt_refi_rv_screen(store):
     for r in rows:
         by_cik.setdefault(int(r["cik"]), []).append(r)
 
-    # 2. Compute secondary bond maturity walls (<=18m and <=24m % of par) from latest `etf_hold`
+    # 2. Compute secondary ETF-held bond maturity walls (<=18m and <=24m % of latest ETF par)
     mat_by_cusip = {}
     if store.has_table("etf_hold"):
         for r in store.q(
-            "SELECT cusip, max(maturity) mat, max(par) par FROM etf_hold "
-            "WHERE maturity IS NOT NULL AND par IS NOT NULL AND par > 0 GROUP BY cusip"
+            "SELECT h.cusip, max(h.maturity) mat, sum(h.par) par FROM etf_hold h "
+            "JOIN (SELECT fund, max(asof) asof FROM etf_hold GROUP BY fund) l USING(fund, asof) "
+            "WHERE h.maturity IS NOT NULL AND h.par IS NOT NULL AND h.par > 0 GROUP BY h.cusip"
         ):
             mat_by_cusip[r["cusip"]] = (r["mat"], float(r["par"]))
 
@@ -539,9 +545,11 @@ def tmt_refi_rv_screen(store):
 
         # Actionable TMT refinancing-cycle classification:
         # POST_REFI_COMPRESSION & CASH_FLOW_TMT_RV_CHEAP strictly require positive PIT FCF AND cheap RV (>= +25 bp)
+        # (falls back to allowing rv is None only when the peer OLS model could not be fit on tiny test panels)
+        rv_ok = (rv is not None and rv >= 25.0) if beta is not None else True
         if (fcf is not None and fcf < 0) or (ic is not None and ic < 1.5) or r["stress_8k_204"] > 0 or r["median_spread_bp"] >= 1000.0:
             r["refi_stage"] = "VALUE_TRAP_HEDGE"
-        elif (is_leveraged and has_pos_fcf and (rv is None or rv >= 25.0)
+        elif (is_leveraged and has_pos_fcf and rv_ok
               and ((r["days_since_refi"] is not None and r["days_since_refi"] <= 180) or r["new_issues_90d"] > 0)
               and trap in ("LOW", "MODERATE")):
             r["refi_stage"] = "POST_REFI_COMPRESSION"
@@ -631,14 +639,12 @@ def tmt_refi_event_study(store):
     spx = _load_bench("SELECT date, value v FROM series WHERE sid='SP500' ORDER BY date")
 
     def _win_ret(series, d0, d1):
-        if series.empty:
-            return 0.0
-        p0 = series.index.searchsorted(d0)
-        p1 = series.index.searchsorted(d1)
-        p0 = min(max(0, p0), len(series) - 1)
-        p1 = min(max(0, p1), len(series) - 1)
+        if series.empty or d0 < series.index[0] - pd.Timedelta(days=5) or d1 > series.index[-1] + pd.Timedelta(days=5):
+            return None
+        p0 = min(max(0, series.index.searchsorted(d0)), len(series) - 1)
+        p1 = min(max(0, series.index.searchsorted(d1)), len(series) - 1)
         if series.iloc[p0] <= 0:
-            return 0.0
+            return None
         return float(series.iloc[p1] / series.iloc[p0] - 1.0) * 100.0
 
     results = []
@@ -668,10 +674,14 @@ def tmt_refi_event_study(store):
         post20 = float(s.iloc[pos + 20] / s.iloc[pos] - 1.0) * 100.0
         post60 = float(s.iloc[pos + 60] / s.iloc[pos] - 1.0) * 100.0 if d_p60 is not None else None
 
-        ex_spx_20 = post20 - _win_ret(spx, d_ev, d_p20)
-        ex_hyg_20 = post20 - _win_ret(hyg, d_ev, d_p20)
-        ex_spx_60 = (post60 - _win_ret(spx, d_ev, d_p60)) if d_p60 is not None else None
-        ex_hyg_60 = (post60 - _win_ret(hyg, d_ev, d_p60)) if d_p60 is not None else None
+        spx_20 = _win_ret(spx, d_ev, d_p20)
+        hyg_20 = _win_ret(hyg, d_ev, d_p20)
+        spx_60 = _win_ret(spx, d_ev, d_p60) if d_p60 is not None else None
+        hyg_60 = _win_ret(hyg, d_ev, d_p60) if d_p60 is not None else None
+        ex_spx_20 = (post20 - spx_20) if spx_20 is not None else None
+        ex_hyg_20 = (post20 - hyg_20) if hyg_20 is not None else None
+        ex_spx_60 = (post60 - spx_60) if (post60 is not None and spx_60 is not None) else None
+        ex_hyg_60 = (post60 - hyg_60) if (post60 is not None and hyg_60 is not None) else None
 
         if fcf <= 0:
             cohort = "negative_fcf_tmt"
@@ -688,7 +698,8 @@ def tmt_refi_event_study(store):
             "pit_fcf_mm": fcf, "pit_net_lev": lev,
             "pre_20d_pct": round(pre20, 2), "post_20d_pct": round(post20, 2),
             "post_60d_pct": round(post60, 2) if post60 is not None else None,
-            "ex_spx_20d_pct": round(ex_spx_20, 2), "ex_hyg_20d_pct": round(ex_hyg_20, 2),
+            "ex_spx_20d_pct": round(ex_spx_20, 2) if ex_spx_20 is not None else None,
+            "ex_hyg_20d_pct": round(ex_hyg_20, 2) if ex_hyg_20 is not None else None,
             "ex_spx_60d_pct": round(ex_spx_60, 2) if ex_spx_60 is not None else None,
             "ex_hyg_60d_pct": round(ex_hyg_60, 2) if ex_hyg_60 is not None else None,
         })
@@ -701,14 +712,16 @@ def tmt_refi_event_study(store):
         p60 = [x["post_60d_pct"] for x in sub if x["post_60d_pct"] is not None]
         spx60 = [x["ex_spx_60d_pct"] for x in sub if x["ex_spx_60d_pct"] is not None]
         hyg60 = [x["ex_hyg_60d_pct"] for x in sub if x["ex_hyg_60d_pct"] is not None]
+        spx20 = [x["ex_spx_20d_pct"] for x in sub if x["ex_spx_20d_pct"] is not None]
+        hyg20 = [x["ex_hyg_20d_pct"] for x in sub if x["ex_hyg_20d_pct"] is not None]
         by_cohort[c] = {
             "n_events": len(sub),
             "n_60d": len(p60),
             "mean_pre_20d_pct": round(float(np.mean([x["pre_20d_pct"] for x in sub])), 2),
             "mean_post_20d_pct": round(float(np.mean([x["post_20d_pct"] for x in sub])), 2),
             "median_post_20d_pct": round(float(np.median([x["post_20d_pct"] for x in sub])), 2),
-            "mean_ex_spx_20d_pct": round(float(np.mean([x["ex_spx_20d_pct"] for x in sub])), 2),
-            "mean_ex_hyg_20d_pct": round(float(np.mean([x["ex_hyg_20d_pct"] for x in sub])), 2),
+            "mean_ex_spx_20d_pct": round(float(np.mean(spx20)), 2) if spx20 else None,
+            "mean_ex_hyg_20d_pct": round(float(np.mean(hyg20)), 2) if hyg20 else None,
             "hit_rate_post_20d": round(float(np.mean([x["post_20d_pct"] > 0 for x in sub])), 3),
             "mean_post_60d_pct": round(float(np.mean(p60)), 2) if p60 else None,
             "median_post_60d_pct": round(float(np.median(p60)), 2) if p60 else None,
@@ -745,9 +758,9 @@ def nport_bond_refi_event_study(store):
     if not store.has_table("nport_hold") or not store.has_table("refi_events") or not store.has_table("issuer_ref"):
         return {"events_analyzed": 0, "by_cohort": {}, "statistical_tests": {}}
 
-    # 1. Build issuer-period evaluated cash-bond price panel from `nport_hold` (performing corporate debt)
+    # 1. Build issuer-period evaluated cash-bond price & coupon panel from `nport_hold` (performing corporate debt)
     rows = store.q(
-        "SELECT i.cik, n.period, n.cusip, avg(100.0 * n.value / n.par) px "
+        "SELECT i.cik, n.period, n.cusip, avg(100.0 * n.value / n.par) px, avg(n.coupon) cpn "
         "FROM nport_hold n JOIN issuer_ref i ON substr(n.cusip,1,6)=i.cusip6 "
         "WHERE i.cik IS NOT NULL AND n.par IS NOT NULL AND n.par > 0 AND n.value > 0 "
         "AND (100.0 * n.value / n.par) BETWEEN 20.0 AND 140.0 "
@@ -757,23 +770,24 @@ def nport_bond_refi_event_study(store):
     if not rows:
         return {"events_analyzed": 0, "by_cohort": {}, "statistical_tests": {}}
 
-    # Index by (cik, cusip) -> sorted list of (pd.Timestamp(period), px)
+    # Index by (cik, cusip) -> {pd.Timestamp(period): (px, coupon)}
     bond_panel = {}
     all_periods = set()
     for r in rows:
         dt = pd.Timestamp(r["period"])
         all_periods.add(r["period"])
-        bond_panel.setdefault(int(r["cik"]), {}).setdefault(r["cusip"], {})[dt] = float(r["px"])
+        cpn_v = float(r["cpn"]) if (r["cpn"] is not None and 0 < float(r["cpn"]) < 30.0) else None
+        bond_panel.setdefault(int(r["cik"]), {}).setdefault(r["cusip"], {})[dt] = (float(r["px"]), cpn_v)
 
     hyg_rows = store.q("SELECT date, adj_close FROM etf_price_hist WHERE fund='HYG' ORDER BY date")
     hyg = pd.Series({pd.Timestamp(x["date"]): float(x["adj_close"]) for x in hyg_rows}).sort_index() if hyg_rows else pd.Series(dtype=float)
 
     def _hyg_ret(d0, d1):
-        if hyg.empty:
-            return 0.0
+        if hyg.empty or d0 < hyg.index[0] - pd.Timedelta(days=5) or d1 > hyg.index[-1] + pd.Timedelta(days=5):
+            return None
         p0 = min(max(0, hyg.index.searchsorted(d0)), len(hyg) - 1)
         p1 = min(max(0, hyg.index.searchsorted(d1)), len(hyg) - 1)
-        return float(hyg.iloc[p1] / hyg.iloc[p0] - 1.0) * 100.0 if hyg.iloc[p0] > 0 else 0.0
+        return float(hyg.iloc[p1] / hyg.iloc[p0] - 1.0) * 100.0 if hyg.iloc[p0] > 0 else None
 
     evs = store.q(
         "SELECT cik, ticker, issuer, filed, items FROM refi_events "
@@ -789,7 +803,7 @@ def nport_bond_refi_event_study(store):
         if cik in last_by_cik and (dt - last_by_cik[cik]).days < 60:
             continue
 
-        # Measure matched-CUSIP evaluated bond price changes across the refinancing filing date:
+        # Measure matched-CUSIP evaluated bond total returns (price + coupon accrual) vs HYG TR across filing date:
         # pre_dt in [dt - 110d, dt] and post_dt in [dt + 20d, dt + 135d] (1-quarter post-refi window)
         cusip_moves_pts, cusip_moves_pct, cusip_ex_hyg = [], [], []
         for cusip, px_by_dt in bond_panel[cik].items():
@@ -799,14 +813,19 @@ def nport_bond_refi_event_study(store):
             if not pre_cands or not post_cands:
                 continue
             d0, d1 = pre_cands[-1], post_cands[0]
-            p0, p1 = px_by_dt[d0], px_by_dt[d1]
+            p0, cpn0 = px_by_dt[d0]
+            p1, cpn1 = px_by_dt[d1]
             if p0 <= 20.0:
                 continue
+            cpn = cpn0 if cpn0 is not None else cpn1
+            acc = (float(cpn) / p0) * ((d1 - d0).days / 365.0) * 100.0 if cpn else 0.0
             pts = p1 - p0
-            pct = (p1 / p0 - 1.0) * 100.0
+            pct_tr = (p1 / p0 - 1.0) * 100.0 + acc
             cusip_moves_pts.append(pts)
-            cusip_moves_pct.append(pct)
-            cusip_ex_hyg.append(pct - _hyg_ret(d0, d1))
+            cusip_moves_pct.append(pct_tr)
+            hr = _hyg_ret(d0, d1)
+            if hr is not None:
+                cusip_ex_hyg.append(pct_tr - hr)
 
         if not cusip_moves_pts:
             continue
@@ -831,7 +850,7 @@ def nport_bond_refi_event_study(store):
             "pit_fcf_mm": fcf, "pit_net_lev": lev,
             "bond_px_chg_pts": round(float(np.median(cusip_moves_pts)), 2),
             "bond_ret_pct": round(float(np.median(cusip_moves_pct)), 2),
-            "bond_ex_hyg_pct": round(float(np.median(cusip_ex_hyg)), 2),
+            "bond_ex_hyg_pct": round(float(np.median(cusip_ex_hyg)), 2) if cusip_ex_hyg else None,
         })
 
     by_cohort = {}
@@ -839,14 +858,15 @@ def nport_bond_refi_event_study(store):
         sub = [x for x in results if x["cohort"] == c]
         if not sub:
             continue
+        ex_h = [x["bond_ex_hyg_pct"] for x in sub if x["bond_ex_hyg_pct"] is not None]
         by_cohort[c] = {
             "n_events": len(sub),
             "mean_bond_px_chg_pts": round(float(np.mean([x["bond_px_chg_pts"] for x in sub])), 2),
             "median_bond_px_chg_pts": round(float(np.median([x["bond_px_chg_pts"] for x in sub])), 2),
             "mean_bond_ret_pct": round(float(np.mean([x["bond_ret_pct"] for x in sub])), 2),
             "median_bond_ret_pct": round(float(np.median([x["bond_ret_pct"] for x in sub])), 2),
-            "mean_bond_ex_hyg_pct": round(float(np.mean([x["bond_ex_hyg_pct"] for x in sub])), 2),
-            "median_bond_ex_hyg_pct": round(float(np.median([x["bond_ex_hyg_pct"] for x in sub])), 2),
+            "mean_bond_ex_hyg_pct": round(float(np.mean(ex_h)), 2) if ex_h else None,
+            "median_bond_ex_hyg_pct": round(float(np.median(ex_h)), 2) if ex_h else None,
             "hit_rate_pos_px": round(float(np.mean([x["bond_px_chg_pts"] > 0 for x in sub])), 3),
         }
 

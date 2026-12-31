@@ -392,13 +392,17 @@ def funding_and_curve(store):
             "history": hist,
         }
 
+    def _sec(keys):
+        out = {}
+        for k in keys:
+            v = latest(k)
+            if v is not None:
+                out[k] = v
+        return out
+
     return {
-        "funding": {k: latest(k) for k in ("SOFR", "SOFR_DISPERSION", "SOFR_VOL", "SOFR_AVG30", "BGCR", "TGCR", "EFFR", "OBFR")
-                    if latest(k) is not None},
-        "primary_dealer_inventory_mm": {k: latest(k) for k in ("PD_HY_CORP", "PD_IG_CORP", "PD_CORP_TOT", "PD_UST_TOT")
-                                        if latest(k) is not None},
-        "sofr_swap_curve_pct": {k: latest(k) for k in ("SOFR_SWAP_1Y", "SOFR_SWAP_2Y", "SOFR_SWAP_5Y", "SOFR_SWAP_10Y", "SOFR_SWAP_30Y")
-                                if latest(k) is not None},
-        "sofr_swap_spreads_bp": {k: latest(k) for k in ("SOFR_SPREAD_2Y", "SOFR_SPREAD_5Y", "SOFR_SPREAD_10Y", "SOFR_SPREAD_30Y")
-                                 if latest(k) is not None},
+        "funding": _sec(("SOFR", "SOFR_DISPERSION", "SOFR_VOL", "SOFR_AVG30", "BGCR", "TGCR", "EFFR", "OBFR")),
+        "primary_dealer_inventory_mm": _sec(("PD_HY_CORP", "PD_IG_CORP", "PD_CORP_TOT", "PD_UST_TOT")),
+        "sofr_swap_curve_pct": _sec(("SOFR_SWAP_1Y", "SOFR_SWAP_2Y", "SOFR_SWAP_5Y", "SOFR_SWAP_10Y", "SOFR_SWAP_30Y")),
+        "sofr_swap_spreads_bp": _sec(("SOFR_SPREAD_2Y", "SOFR_SPREAD_5Y", "SOFR_SPREAD_10Y", "SOFR_SPREAD_30Y")),
     }

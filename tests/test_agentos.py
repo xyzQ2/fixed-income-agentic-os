@@ -883,7 +883,8 @@ def test_exact_bsm_merton_solver_and_cross_sectional_integration(tmp_path):
     E.ensure_schema(s)
     s.executescript(CS.SCHEMA + FN.SCHEMA + RT.SCHEMA + RF.SCHEMA)
     dates = pd.bdate_range("2026-09-01", periods=70)
-    prices = [25.0 * (0.992 ** i) for i in range(70)]
+    # Realistic declining distressed equity path with ~35% annualized volatility (not zero-vol constant decay)
+    prices = [25.0 * (0.994 ** i) * (1.0 + 0.025 * math.sin(i * 1.3)) for i in range(70)]
     s.x("INSERT INTO equity_price_hist VALUES(?,?,?,?,?)",
         [("BSMCO", str(d.date()), p, p, 1e6) for d, p in zip(dates, prices)], many=True)
     s.x("INSERT INTO issuer_ref(cusip6,name,cls,sector,ticker,cik,ig_mv,hy_mv) VALUES('222222','BSM CORP','HY','Tech','BSMCO',55555,0,5e6)")
@@ -1419,6 +1420,188 @@ def test_rolling_perturbation_leakage_and_dynamic_tenor_rolled_trace(tmp_path):
             emb = cut_ts - pd.tseries.offsets.BDay(2)
             diff = (r_base.loc[:emb] - r_pert.loc[:emb]).abs().max()
             assert float(diff) == 0.0
+
+
+# ----------------------------------------------------------------------------- Code-audit regression & reproducibility tests
+def test_weekend_fred_preservation_exact_par_convexity_and_is_only_redundancy(env):
+    """Regression suite for C3/C4/C5/M1/M2/M3: weekend FRED ffill, exact par convexity,
+    strictly-IS redundancy, h+1 embargo, and regime-filtered daily MTM flat positions."""
+    _, f = env
+    # C4: Saturday-dated ICSA & weekend quarter-start DRTSCILM preserved across business days
+    assert int(f.w["ICSA"].notna().sum()) > 1000
+    assert int(f.w.loc["2023-01-01":"2023-12-31", "DRTSCILM"].notna().sum()) >= 240
+
+    # M2: Exact semi-annual par-bond convexity matches finite-difference d2P/dy2 (30Y at 5% = 352.1, not proxy 254.3)
+    c30 = float(R._par_convexity(pd.Series([5.0]), 30.0, 16.5).iloc[0])
+    def _par_px(y_val, c_val=0.05, T=30.0):
+        n = int(2 * T)
+        return sum((c_val / 2.0) / ((1.0 + y_val / 2.0) ** k) for k in range(1, n + 1)) + 1.0 / ((1.0 + y_val / 2.0) ** n)
+    eps = 1e-4
+    c30_fd = (_par_px(0.05 + eps) - 2.0 * _par_px(0.05) + _par_px(0.05 - eps)) / (eps ** 2)
+    assert c30 == pytest.approx(c30_fd, rel=1e-3)
+    assert c30 > 345.0
+
+    # M1: Strict h+1 BDay embargo (last IS label t+h strictly < cut)
+    _, cut = f.split(GOOD)
+    st_is = R.backtest(f, GOOD, "is")
+    assert pd.Timestamp(st_is["end"]) + pd.tseries.offsets.BDay(GOOD["horizon"]) < cut
+
+    # C5: redundancy() and same_signal() are strictly in-sample (perturbing post-2021 OOS produces 0.0 change)
+    alt = {**GOOD, "window": 120}
+    r_clean = R.redundancy(f, GOOD, [alt])
+    w_orig = f.w.copy()
+    try:
+        f.w.loc[cut:] = f.w.loc[cut:] * -3.0 + 7.5
+        assert R.redundancy(f, GOOD, [alt]) == r_clean
+        assert R.same_signal(f, GOOD, [{**GOOD, "direction": 1}]) is not None
+    finally:
+        f.w = w_orig
+
+    # M3: Regime-filtered daily_mtm_returns holds flat 0.0 outside active regime instead of collapsing to empty NaN
+    reg_spec = {**GOOD, "horizon": 20, "regime": {"feature": "VIXCLS", "transform": "level_z", "window": 60, "op": ">", "threshold": 0.5}}
+    r_reg, _ = R.daily_mtm_returns(f, reg_spec, sample="oos")
+    assert len(r_reg) > 500
+
+
+def test_contemporaneous_hy_beta_borrow_adjusted_sleeves_and_recommendations(env):
+    """Regression suite for C1 & M4: contemporaneous forward HY beta, borrow-adjusted sleeve metrics,
+    and populated oos_2x_tc_sharpe in recommendations."""
+    from agentos import portfolio as PF, recommendations as REC
+    s, f = env
+    rep = PF.portfolio_report(s, f, include_catalog=True, include_trials=False, base_short_etf_borrow_bp_yr=50.0)
+    # Borrow-adjusted individual short-ETF sleeves strictly lower than gross-of-borrow IS Sharpe
+    for sl in rep["selected_sleeves"]:
+        if sl.get("has_short_credit_etf"):
+            assert sl["is_mtm_sharpe"] < sl["is_mtm_sharpe_gross_borrow"]
+    # Verify recommendations populates non-null oos_2x_tc_sharpe from 2.0x_tc_50bp_borrow
+    recs = REC.generate_desk_recommendations(s, f)
+    erc_rec = [r for r in recs["recommendations"] if r["archetype"] == "MACRO_RATES_BOX_ERC"][0]
+    assert erc_rec["proof_card"]["oos_2x_tc_sharpe"] is not None
+    # Verify C1 contemporaneous daily HY beta on production DB if present
+    from pathlib import Path
+    db_src = Path(__file__).parent.parent / "data" / "agentos.db"
+    if db_src.exists():
+        ps = Store(str(db_src))
+        prep = PF.portfolio_report(ps, R.Frame(ps))
+        cp = prep["composite_performance"]
+        # Contemporaneous daily HY beta is materially > 0.08 (not lag-1 noise 0.029)
+        assert cp["oos_hy_xs_beta"] is not None and cp["oos_hy_xs_beta"] >= 0.08
+        assert cp["oos_hy_xs_beta_weekly"] is not None and cp["oos_hy_xs_beta_weekly"] >= 0.12
+
+
+def test_trace_funded_coupon_carry_month_boundary_and_pre_filing_anchor(tmp_path):
+    """Regression suite for C2 & M6: contractual coupon carry (no pull-to-par double-count),
+    lagged SOFR financing deduction, preserved month-boundary returns, and [-10, 0] event anchor."""
+    from agentos import etf as E, fundamentals as FN, refdata as RF, trace_pricing as TP
+    s = Store(str(tmp_path / "trace_c2.db"))
+    E.ensure_schema(s)
+    s.executescript(C.SCHEMA + FN.SCHEMA + RF.SCHEMA + TP.SCHEMA)
+    # Seed 2 bonds with known 5.0% coupons, flat prices at 90.0 (front) & 95.0 (back), and 5.0% SOFR
+    s.x("INSERT INTO nport_hold VALUES"
+        "('HYG','2021-01-31','999999AA1',NULL,NULL,'TEST','24s',1000,900,0.5,'2024-06-01',5.0,'DBT','CORP'),"
+        "('HYG','2021-01-31','999999BB2',NULL,NULL,'TEST','29s',1000,950,0.5,'2029-06-01',5.0,'DBT','CORP')")
+    dts = pd.bdate_range("2021-01-04", "2022-03-31")
+    trows, srows = [], []
+    for d in dts:
+        ds = str(d.date())
+        # Flat prices with high 10% YTM (discount bond) -> true return is coupon/price (5/90=5.56%), NOT 10% YTM!
+        trows.append(("999999AA1", ds, "T24", 90.0, 10.0, 4.0, 600.0, "CA", "test"))
+        trows.append(("999999BB2", ds, "T29", 95.0, 7.0, 4.2, 280.0, "CA", "test"))
+        srows.append(("SOFR", ds, 5.0))
+    s.x("INSERT INTO trace_bond_hist VALUES(?,?,?,?,?,?,?,?,?)", trows, many=True)
+    s.x("INSERT INTO series VALUES(?,?,?)", srows, many=True)
+    bt_funded = TP.trace_single_name_curve_backtest(s, [
+        {"ticker": "TEST", "cls": "HY", "segment": "2s5s", "direction": "steepener (long front / short back)",
+         "front_cusip": "999999AA1", "back_cusip": "999999BB2", "cs01_ratio": 2.0}
+    ], round_trip_tc_bp=0.0)
+    # Excess front carry = 5/90 - 5% = +0.556%, excess back = 5/95 - 5% = +0.263% -> steepener = (2*0.556 - 0.263)/3 = +0.28%/yr
+    # (Old buggy code double-counted 10% YTM & skipped 5% SOFR -> +4.3%/yr!)
+    assert abs(bt_funded["results"][0]["net_ann_ret_pct_on_gross"] - 0.28) < 0.15
+
+    # M6: Post-filing print (dt+2) MUST NOT be chosen as pre-filing anchor ev_obs
+    s.x("INSERT INTO issuer_ref(cusip6,name,cls,sector,ticker,cik,sec_name,ig_mv,hy_mv) VALUES('999999','TEST','HY','Tech','TST',77777,'TEST',0,5e6)")
+    s.x("INSERT INTO issuer_fundamentals VALUES(77777,'TST','TEST','2021-03-31','2021-05-01',5e9,2e8,5e8,4.5e9,1.2e9,3e8,4e8,3.75,4.0,2.0,0.08)")
+    s.x("INSERT INTO refi_events VALUES(77777,'TST','TEST','2021-06-15','8-K','2.03','acc-m6','debt_issuance_refi','https://sec')")
+    # Jump price on 2021-06-17 (dt+2) to 100.0; pre_20d_pts MUST stay 0.0 (not +10.0)
+    s.x("UPDATE trace_bond_hist SET price=100.0 WHERE cusip='999999AA1' AND trade_date >= '2021-06-17'")
+    ev = TP.trace_tmt_refi_event_study(s)
+    assert ev["events_analyzed"] == 1
+    assert ev["recent_events"][0]["pre_20d_pts"] == pytest.approx(0.0)
+
+
+def test_xbrl_no_double_count_strict_fcf_bsm_residual_and_same_bond_distress(tmp_path):
+    """Regression suite for C6, M7 & Minor #4."""
+    from agentos import cross_sectional as CS, etf as E, fundamentals as FN, refdata as RF
+    sample = {
+        "cik": 99920, "entityName": "CLEAN GAAP CO",
+        "facts": {"us-gaap": {
+            "LongTermDebt": {"units": {"USD": [{"end": "2025-12-31", "filed": "2026-02-01", "form": "10-K", "val": 1000e6}]}},
+            "LongTermDebtCurrent": {"units": {"USD": [{"end": "2025-12-31", "filed": "2026-02-01", "form": "10-K", "val": 200e6}]}},
+            "CashCashEquivalentsAndShortTermInvestments": {"units": {"USD": [{"end": "2025-12-31", "filed": "2026-02-01", "form": "10-K", "val": 300e6}]}},
+            "ShortTermInvestments": {"units": {"USD": [{"end": "2025-12-31", "filed": "2026-02-01", "form": "10-K", "val": 100e6}]}},
+            "NetCashProvidedByUsedInOperatingActivities": {"units": {"USD": [{"start": "2025-01-01", "end": "2025-12-31", "filed": "2026-02-01", "form": "10-K", "val": 400e6}]}},
+        }},
+    }
+    rows = FN.parse_companyfacts(json.dumps(sample).encode(), 99920, ticker="CGP")
+    assert len(rows) == 1
+    row = rows[0]
+    # Cash must be 300M (not 300M + 100M = 400M double-counted); ltm_fcf must be None when CapEx missing
+    assert row[7] == pytest.approx(300e6)
+    assert row[11] is None
+
+    # M7: Clamped extreme BSM input must report converged=False
+    bad_bsm = CS.solve_merton_bsm(1e6, 5.0, 1e10, r=0.04, T=1.0)
+    assert bad_bsm is not None and bad_bsm["converged"] is False
+
+    # Minor #4: Low price on tight bond + wide spread on par bond (different bonds) must NOT trigger mkt_distressed
+    s = Store(str(tmp_path / "same_bond.db"))
+    E.ensure_schema(s)
+    s.executescript(C.SCHEMA + FN.SCHEMA + RF.SCHEMA)
+    s.x("INSERT INTO issuer_ref(cusip6,name,cls,sector,ticker,cik,sec_name,ig_mv,hy_mv) VALUES('444444','MIXED CO','IG','Tech','MXD',44444,'MIXED CO',5e6,0)")
+    s.x("INSERT INTO issuer_fundamentals VALUES(44444,'MXD','MIXED CO','2026-09-30','2026-11-01',2e9,1e8,5e8,1.5e9,1e9,1e8,5e8,1.5,10.0,5.0,0.25)")
+    s.x("INSERT INTO bond_spread_hist VALUES"
+        "('2026-12-24','LQD','444444AA1','MIXED CO','Tech',65.0,5.5,5.5,14.0,14.0,120.0,0.0,0,0,'2020-01-01'),"
+        "('2026-12-24','HYG','444444BB2','MIXED CO','Tech',96.0,9.5,9.5,4.0,4.0,550.0,0.0,0,0,'2024-01-01')")
+    vt = A.value_trap_audit(s, "MXD")
+    assert vt["value_trap_risk"] == "LOW"
+
+
+def test_rates_1w_1m_deltas_spreads_analytics_and_store_wal(env, tmp_path, monkeypatch):
+    """Test calendar-aligned 1W/1M deltas in rates.funding_and_curve, /api/spreads-analytics, and WAL Store audit."""
+    import concurrent.futures as cf
+    from agentos import rates as RT
+    s_wal = Store(str(tmp_path / "wal.db"))
+    with pytest.raises(ValueError):
+        s_wal.table_columns("series; DROP TABLE audit")
+    # Concurrent threaded audit writes maintain 100% intact SHA-256 chain
+    with cf.ThreadPoolExecutor(4) as ex:
+        list(ex.map(lambda i: s_wal.audit("r_conc", "a", "k", {"i": i}), range(20)))
+    assert s_wal.verify_audit_chain()["valid"] is True and s_wal.verify_audit_chain()["checked"] == 20
+
+    # 1W/1M deltas on daily & weekly series
+    dts_d = pd.bdate_range("2026-10-01", "2026-12-30")
+    s_wal.x("INSERT INTO series VALUES(?,?,?)", [("SOFR", str(d.date()), 4.0 + 0.01 * i) for i, d in enumerate(dts_d)], many=True)
+    dts_w = pd.date_range("2026-09-02", "2026-12-16", freq="W-WED")
+    s_wal.x("INSERT INTO series VALUES(?,?,?)", [("PD_HY_CORP", str(d.date()), 1000.0 + 100.0 * i) for i, d in enumerate(dts_w)], many=True)
+    fc = RT.funding_and_curve(s_wal)
+    assert fc["primary_dealer_inventory_mm"]["PD_HY_CORP"]["chg_1w"] == pytest.approx(100.0)
+    assert fc["primary_dealer_inventory_mm"]["PD_HY_CORP"]["chg_1m"] == pytest.approx(400.0)
+    assert fc["funding"]["SOFR"]["chg_1w"] is not None and fc["funding"]["SOFR"]["chg_1m"] is not None
+
+    # /api/spreads-analytics returns 200 with structured payload
+    s, _ = env
+    monkeypatch.setenv("AGENTOS_DB", s.db.execute("PRAGMA database_list").fetchone()[2])
+    monkeypatch.delenv("AGENTOS_API_TOKENS", raising=False)
+    import importlib
+    from fastapi.testclient import TestClient
+    import agentos.api as api
+    importlib.reload(api)
+    c = TestClient(api.app, base_url="http://localhost")
+    resp = c.get("/api/spreads-analytics")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert {"months", "monthly_by_rating", "series", "macro_mispriced", "bond_mispriced", "pending_memos"} <= set(body.keys())
+
 
 
 

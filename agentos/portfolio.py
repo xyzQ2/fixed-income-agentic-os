@@ -3,8 +3,8 @@ chronological expanding-window risk parity (ERC), volatility targeting, PIT macr
 and live Value-Trap-filtered cross-sectional credit integration.
 
 Design principles (zero look-ahead, zero synthetic data):
-- Time-series macro sleeve operates exclusively on the 7 liquid tradable instruments
-  (`T10Y2Y`, `DGS2`, `DGS10`, `DGS30`, `ETF_IG_XS_UST`, `ETF_HY_XS_UST`, `CDX_IG_5Y`).
+- Time-series macro sleeve operates exclusively on the 21 liquid tradable instruments
+  (UST outrights, curves, boxes, CDX IG, and duration-matched IG/HY/loan ETFs).
 - Sleeve selection and correlation deduplication run strictly on in-sample (`<= cut - 1 BDay`)
   exact daily mark-to-market net returns.
 - Portfolio weights re-estimate monthly using strictly lagged expanding-window covariance
@@ -21,7 +21,7 @@ import pandas as pd
 
 from . import research as R
 
-# Canonical institutional fixed-income factor pool across the 7 liquid tradable instruments.
+# Canonical institutional fixed-income factor pool across the 21 liquid tradable instruments.
 # Selection and weighting happen strictly in-sample (<= 2020-12-31) with zero OOS peeking.
 CANONICAL_SLEEVES = [
     # 1. Policy & Rates Momentum
@@ -249,7 +249,7 @@ def select_orthogonal_sleeves(frame, candidates, min_is_sharpe=0.35, min_is_hac_
         hac_req = min_is_hac_t if is_decay else max(min_is_hac_t, min_tactical_hac_t)
         if sh_is is None or hac_is is None or sh_is < min_is_sharpe or hac_is < hac_req:
             continue
-        emb = cut - pd.tseries.offsets.BDay(sp["horizon"])
+        emb = cut - pd.tseries.offsets.BDay(sp["horizon"] + 1)
         wf = R.walk_forward(frame, sp, start, emb) if require_wf else {"folds": 5, "pooled_t": 2.0, "pooled_net_sharpe_ann": 0.5, "pct_folds_positive": 1.0}
         if require_wf:
             if is_decay:
@@ -341,7 +341,13 @@ def simulate_walkforward_portfolio(frame, selected_sleeves, tc_mult=1.0, target_
                                      extra_delay_bdays=extra_delay_bdays)
         if not r.empty:
             if daily_borrow > 0.0 and sl["spec"]["target"] in _SHORT_CREDIT_ETF_TARGETS:
-                r = r - daily_borrow
+                # Scale borrow deduction by active daily tranched exposure (0 when flat)
+                h_sl = int(sl["spec"]["horizon"])
+                sig_sl = frame.signal_for_trading(sl["spec"])
+                if int(extra_delay_bdays or 0) > 0:
+                    sig_sl = sig_sl.shift(int(extra_delay_bdays))
+                pos_abs = np.sign(sig_sl).rolling(h_sl, min_periods=h_sl).mean().abs().reindex(r.index).fillna(0.0)
+                r = r - daily_borrow * pos_abs
             ret_cols[sl["id"]] = r
             turn_cols[sl["id"]] = trn
     if not ret_cols:
@@ -369,10 +375,15 @@ def simulate_walkforward_portfolio(frame, selected_sleeves, tc_mult=1.0, target_
         # Compute pairwise covariance over available history (fill non-overlap with 0 for early sleeves)
         stds = hist[active].std().clip(lower=1e-6)
         if weighting == "erc" and len(active) >= 2:
-            # Pairwise correlation matrix from overlapping valid pairs -> cov = D * R * D
+            # Pairwise correlation matrix from overlapping valid pairs -> project to PSD -> cov = D * R * D
             corr_m = hist[active].corr(min_periods=60).fillna(0.0).values
+            corr_m = 0.5 * (corr_m + corr_m.T)
             np.fill_diagonal(corr_m, 1.0)
-            cov_m = np.outer(stds.values, stds.values) * corr_m
+            eigvals, eigvecs = np.linalg.eigh(corr_m)
+            corr_psd = (eigvecs * np.maximum(eigvals, 1e-6)) @ eigvecs.T
+            d_inv = 1.0 / np.sqrt(np.clip(np.diag(corr_psd), 1e-12, None))
+            corr_psd = corr_psd * np.outer(d_inv, d_inv)
+            cov_m = np.outer(stds.values, stds.values) * corr_psd
             w_act = _erc_weights(cov_m)
         else:
             inv_v = 1.0 / stds.values
@@ -442,11 +453,12 @@ def simulate_walkforward_portfolio(frame, selected_sleeves, tc_mult=1.0, target_
     first_all_active = ret_df.dropna().index.min() if not ret_df.dropna().empty else None
     is_common_ret = is_ret.loc[first_all_active:] if first_all_active is not None else pd.Series(dtype=float)
 
-    # OOS beta & correlation to HY excess return (ETF_HY_XS_UST) at daily AND weekly frequency
+    # OOS contemporaneous beta & correlation to HY excess return (ETF_HY_XS_UST) at daily AND weekly frequency.
+    # oos_ret[t] is the forward return (t -> t+1), so benchmark MUST also be forward (frame.target(..., 1) / 10000).
     beta_hy, corr_hy = None, None
     beta_hy_w, corr_hy_w = None, None
     if "ETF_HY_XS_UST" in frame.w.columns:
-        hy_r = frame.w["ETF_HY_XS_UST"].pct_change().reindex(oos_ret.index).dropna()
+        hy_r = (frame.target("ETF_HY_XS_UST", 1) / 10000.0).reindex(oos_ret.index).dropna()
         al_p = (oos_ret / 10000.0).reindex(hy_r.index).dropna()
         hy_al = hy_r.reindex(al_p.index)
         if len(al_p) >= 60 and float(hy_al.var()) > 1e-12:
@@ -620,7 +632,13 @@ def portfolio_report(store, frame, include_catalog=True, include_trials=True,
         frame, candidates, min_is_sharpe=min_is_sharpe, min_is_hac_t=min_is_hac_t,
         min_tactical_hac_t=min_tactical_hac_t, min_wf_t=min_wf_t, max_corr=max_corr,
     )
-    n_tot_trials = max(len(candidates), 1) + 105
+    # Exact deduplicated trial count across DB trial registry + canonical catalog (no double-counting)
+    seen_all_h = {R.spec_hash(c["spec"]) for c in candidates}
+    if store.has_table("trials"):
+        for tr in store.q("SELECT DISTINCT spec_hash FROM trials"):
+            if tr.get("spec_hash"):
+                seen_all_h.add(tr["spec_hash"])
+    n_tot_trials = max(len(seen_all_h), len(candidates), 1)
 
     # Lead base case includes realistic 50 bp/yr short-ETF borrow drag; also report 0 bp gross-of-borrow,
     # 75 bp stressed borrow, 1.5x/2.0x TC + 50 bp borrow, and exact +1 extra BDay execution delay (t+2).
@@ -653,18 +671,28 @@ def portfolio_report(store, frame, include_catalog=True, include_trials=True,
         short_etf_borrow_bp_yr=base_short_etf_borrow_bp_yr, extra_delay_bdays=1, n_trials_total=n_tot_trials,
     )
 
-    # Enrich selected sleeves with individual OOS MTM metrics & live daily-tranched signal reading
+    # Enrich selected sleeves with individual borrow-adjusted IS/OOS MTM metrics & live daily-tranched signal reading
     sleeve_rows = []
     agg_positions = {}
     macro_budget = 0.75  # 75% macro/rates/curve/ETF time-series sleeve, 25% live cross-sectional credit
     scale_now = base.get("latest_vol_scale", 1.0)
+    daily_bor = float(base_short_etf_borrow_bp_yr or 0.0) / 252.0
 
     for sl in selected:
         sp = sl["spec"]
+        is_short_etf = sp["target"] in _SHORT_CREDIT_ETF_TARGETS
+        is_r, is_t = R.daily_mtm_returns(frame, sp, sample="is", tc_mult=1.0)
         oos_r, oos_t = R.daily_mtm_returns(frame, sp, sample="oos", tc_mult=1.0)
         oos_r2, _ = R.daily_mtm_returns(frame, sp, sample="oos", tc_mult=2.0)
-        sm_oos = R._mtm_summary(oos_r, oos_t)
-        sm_oos2 = R._mtm_summary(oos_r2)
+        if daily_bor > 0.0 and is_short_etf:
+            is_r_adj = is_r - daily_bor
+            oos_r_adj = oos_r - daily_bor
+            oos_r2_adj = oos_r2 - daily_bor
+        else:
+            is_r_adj, oos_r_adj, oos_r2_adj = is_r, oos_r, oos_r2
+        sm_is_adj = R._mtm_summary(is_r_adj, is_t)
+        sm_oos = R._mtm_summary(oos_r_adj, oos_t)
+        sm_oos2 = R._mtm_summary(oos_r2_adj)
 
         sig_s = frame.signal(sp).dropna()
         h = int(sp["horizon"])
@@ -685,8 +713,10 @@ def portfolio_report(store, frame, include_catalog=True, include_trials=True,
             "instrument": inst,
             "horizon": h,
             "spec": sp,
-            "is_mtm_sharpe": sl["is_mtm_sharpe"],
-            "is_mtm_hac_t": sl["is_mtm_hac_t"],
+            "has_short_credit_etf": is_short_etf,
+            "is_mtm_sharpe_gross_borrow": sl["is_mtm_sharpe"],
+            "is_mtm_sharpe": sm_is_adj.get("mtm_net_sharpe_ann"),
+            "is_mtm_hac_t": sm_is_adj.get("mtm_hac_t"),
             "is_wf_pooled_t": sl["is_wf_pooled_t"],
             "max_is_corr": sl.get("max_is_corr_with_book"),
             "oos_mtm_sharpe": sm_oos.get("mtm_net_sharpe_ann"),

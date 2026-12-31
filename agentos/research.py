@@ -175,16 +175,16 @@ TARGET_META = {
     "DGS2": {"kind": "rate_pct", "duration": 1.9, "tenor": 2.0, "tc_bp": 1.5, "default_drag_bp": 0.0, "tc_cap": 2.0},
     "DGS10": {"kind": "rate_pct", "duration": 8.2, "tenor": 10.0, "tc_bp": 2.5, "default_drag_bp": 0.0, "tc_cap": 2.0},
     "DGS30": {"kind": "rate_pct", "duration": 16.5, "tenor": 30.0, "tc_bp": 4.0, "default_drag_bp": 0.0, "tc_cap": 2.0},
-    # DV01-neutral curve steepeners/flatteners & boxes: gross-notional-scaled TC, multi_leg=True (no single-bond parallel conv)
-    "T10Y2Y": {"kind": "rate_pct", "duration": 8.2, "tenor": 10.0, "tc_bp": 4.0, "default_drag_bp": 0.0, "tc_cap": 2.0, "multi_leg": True},
-    "T3Y1Y": {"kind": "rate_pct", "duration": 2.8, "tenor": 3.0, "tc_bp": 3.0, "default_drag_bp": 0.0, "tc_cap": 2.0, "multi_leg": True},
-    "T5Y2Y": {"kind": "rate_pct", "duration": 4.5, "tenor": 5.0, "tc_bp": 3.5, "default_drag_bp": 0.0, "tc_cap": 2.0, "multi_leg": True},
-    "T5Y3Y": {"kind": "rate_pct", "duration": 4.5, "tenor": 5.0, "tc_bp": 3.5, "default_drag_bp": 0.0, "tc_cap": 2.0, "multi_leg": True},
-    "T7Y5Y": {"kind": "rate_pct", "duration": 6.1, "tenor": 7.0, "tc_bp": 4.0, "default_drag_bp": 0.0, "tc_cap": 2.0, "multi_leg": True},
-    "T10Y5Y": {"kind": "rate_pct", "duration": 8.2, "tenor": 10.0, "tc_bp": 4.5, "default_drag_bp": 0.0, "tc_cap": 2.0, "multi_leg": True},
-    "BOX_2S5S_5S10S": {"kind": "rate_pct", "duration": 4.5, "tenor": 5.0, "tc_bp": 6.5, "default_drag_bp": 0.0, "tc_cap": 2.0, "multi_leg": True},
-    "BOX_1S3S_5S10S": {"kind": "rate_pct", "duration": 4.5, "tenor": 5.0, "tc_bp": 7.5, "default_drag_bp": 0.0, "tc_cap": 2.0, "multi_leg": True},
-    "BOX_3S5S_5S7S": {"kind": "rate_pct", "duration": 4.5, "tenor": 5.0, "tc_bp": 6.0, "default_drag_bp": 0.0, "tc_cap": 2.0, "multi_leg": True},
+    # DV01-neutral curve steepeners/flatteners & boxes: leg-notional-weighted one-way TC, multi_leg=True (no single-bond parallel conv)
+    "T10Y2Y": {"kind": "rate_pct", "duration": 8.2, "tenor": 10.0, "tc_bp": 9.0, "default_drag_bp": 0.0, "tc_cap": 2.0, "multi_leg": True},
+    "T3Y1Y": {"kind": "rate_pct", "duration": 2.8, "tenor": 3.0, "tc_bp": 5.5, "default_drag_bp": 0.0, "tc_cap": 2.0, "multi_leg": True},
+    "T5Y2Y": {"kind": "rate_pct", "duration": 4.5, "tenor": 5.0, "tc_bp": 5.5, "default_drag_bp": 0.0, "tc_cap": 2.0, "multi_leg": True},
+    "T5Y3Y": {"kind": "rate_pct", "duration": 4.5, "tenor": 5.0, "tc_bp": 5.0, "default_drag_bp": 0.0, "tc_cap": 2.0, "multi_leg": True},
+    "T7Y5Y": {"kind": "rate_pct", "duration": 6.1, "tenor": 7.0, "tc_bp": 5.0, "default_drag_bp": 0.0, "tc_cap": 2.0, "multi_leg": True},
+    "T10Y5Y": {"kind": "rate_pct", "duration": 8.2, "tenor": 10.0, "tc_bp": 6.0, "default_drag_bp": 0.0, "tc_cap": 2.0, "multi_leg": True},
+    "BOX_2S5S_5S10S": {"kind": "rate_pct", "duration": 4.5, "tenor": 5.0, "tc_bp": 9.5, "default_drag_bp": 0.0, "tc_cap": 2.0, "multi_leg": True},
+    "BOX_1S3S_5S10S": {"kind": "rate_pct", "duration": 4.5, "tenor": 5.0, "tc_bp": 11.0, "default_drag_bp": 0.0, "tc_cap": 2.0, "multi_leg": True},
+    "BOX_3S5S_5S7S": {"kind": "rate_pct", "duration": 4.5, "tenor": 5.0, "tc_bp": 8.5, "default_drag_bp": 0.0, "tc_cap": 2.0, "multi_leg": True},
     "BAA10Y": {"kind": "spread_pct", "duration": 7.0, "tenor": 9.0, "tc_bp": 20.0, "default_drag_bp": 20.0, "tc_cap": 3.5},
     "AAA10Y": {"kind": "spread_pct", "duration": 8.0, "tenor": 10.0, "tc_bp": 15.0, "default_drag_bp": 5.0, "tc_cap": 3.0},
     "BAMLC0A0CM": {"kind": "spread_pct", "duration": 7.0, "tenor": 9.0, "tc_bp": 18.0, "default_drag_bp": 15.0, "tc_cap": 3.5},
@@ -200,11 +200,11 @@ TARGET_META = {
     "SOFR_SPREAD_10Y": {"kind": "spread_bp", "duration": 8.0, "tenor": 10.0, "tc_bp": 3.0, "default_drag_bp": 0.0, "tc_cap": 2.0, "multi_leg": True},
     "ETF_HY_XS_UST": {"kind": "tr_index", "duration": 1.0, "tenor": 1.0, "tc_bp": 4.5, "default_drag_bp": 0.0, "tc_cap": 2.5},
     "ETF_IG_XS_UST": {"kind": "tr_index", "duration": 1.0, "tenor": 1.0, "tc_bp": 3.5, "default_drag_bp": 0.0, "tc_cap": 2.0},
-    "ETF_IG_CURVE_2S5S_5S10S": {"kind": "tr_index", "duration": 1.0, "tenor": 1.0, "tc_bp": 7.0, "default_drag_bp": 0.0, "tc_cap": 2.0},
-    "ETF_IG_CURVE_5S10S_LONG": {"kind": "tr_index", "duration": 1.0, "tenor": 1.0, "tc_bp": 8.0, "default_drag_bp": 0.0, "tc_cap": 2.0},
-    "ETF_HY_CURVE_FRONT_BROAD": {"kind": "tr_index", "duration": 1.0, "tenor": 1.0, "tc_bp": 9.0, "default_drag_bp": 0.0, "tc_cap": 2.5},
-    "ETF_FA_VS_HY": {"kind": "tr_index", "duration": 1.0, "tenor": 1.0, "tc_bp": 7.0, "default_drag_bp": 0.0, "tc_cap": 2.5},
-    "ETF_HY_LOAN_BASIS": {"kind": "tr_index", "duration": 1.0, "tenor": 1.0, "tc_bp": 9.0, "default_drag_bp": 0.0, "tc_cap": 2.5},
+    "ETF_IG_CURVE_2S5S_5S10S": {"kind": "tr_index", "duration": 1.0, "tenor": 1.0, "tc_bp": 11.5, "default_drag_bp": 0.0, "tc_cap": 2.0},
+    "ETF_IG_CURVE_5S10S_LONG": {"kind": "tr_index", "duration": 1.0, "tenor": 1.0, "tc_bp": 10.5, "default_drag_bp": 0.0, "tc_cap": 2.0},
+    "ETF_HY_CURVE_FRONT_BROAD": {"kind": "tr_index", "duration": 1.0, "tenor": 1.0, "tc_bp": 11.5, "default_drag_bp": 0.0, "tc_cap": 2.5},
+    "ETF_FA_VS_HY": {"kind": "tr_index", "duration": 1.0, "tenor": 1.0, "tc_bp": 9.5, "default_drag_bp": 0.0, "tc_cap": 2.5},
+    "ETF_HY_LOAN_BASIS": {"kind": "tr_index", "duration": 1.0, "tenor": 1.0, "tc_bp": 9.5, "default_drag_bp": 0.0, "tc_cap": 2.5},
     "ETF_LOAN_XS_CASH": {"kind": "tr_index", "duration": 1.0, "tenor": 1.0, "tc_bp": 5.0, "default_drag_bp": 0.0, "tc_cap": 2.5},
 }
 
@@ -279,6 +279,17 @@ def _par_mod_duration(yield_pct_series, tenor_years, fallback_dur):
     return d.fillna(float(fallback_dur))
 
 
+def _par_convexity(yield_pct_series, tenor_years, fallback_dur):
+    """Exact semi-annual par-bond convexity C_par(y, T) = (2/y) * [D_mod(y, T) - T * (1 + y/2)^(-2T - 1)]."""
+    if yield_pct_series is None:
+        return None
+    y = (yield_pct_series / 100.0).clip(lower=0.0025, upper=0.30)
+    t = float(tenor_years)
+    d = (1.0 - (1.0 + y / 2.0) ** (-2.0 * t)) / y
+    c = (2.0 / y) * (d - t * (1.0 + y / 2.0) ** (-2.0 * t - 1.0))
+    return c.fillna(float(fallback_dur) * (float(fallback_dur) + 1.0))
+
+
 def newey_west_t(x, max_lag=0):
     """Newey-West HAC t-statistic for mean(x) != 0 with Bartlett kernel up to `max_lag`."""
     arr = np.asarray(pd.Series(x).dropna(), dtype=float)
@@ -307,13 +318,17 @@ class Frame:
         df = pd.DataFrame(store.q("SELECT sid, date, value FROM series"))
         w = df.pivot(index="date", columns="sid", values="value")
         w.index = pd.to_datetime(w.index)
-        w = w.reindex(pd.bdate_range(w.index.min(), w.index.max()))
-        w = w.reindex(columns=sorted(set(w.columns) | set(FEATURES) | set(TARGETS)))  # not-yet-ingested -> empty
-        # Holiday ffill (5d) for daily series; longer cadence-matched ffill for weekly/quarterly series
-        w_filled = w.ffill(limit=5)
+        bdays = pd.bdate_range(w.index.min(), w.index.max())
+        # Reindex onto union(observed_dates, bdays) BEFORE forward-filling so weekend-dated FRED releases
+        # (Saturday ICSA, weekend quarter-start DRTSCILM) carry cleanly onto subsequent business days.
+        w_union = w.reindex(w.index.union(bdays).sort_values())
+        w_union = w_union.reindex(columns=sorted(set(w_union.columns) | set(FEATURES) | set(TARGETS)))
+        w_filled = w_union.ffill(limit=7)
         for sid, lim in _FFILL_LIMIT.items():
-            if sid in w.columns:
-                w_filled[sid] = w[sid].ffill(limit=lim)
+            if sid in w_union.columns:
+                # Scale business-day ffill limit to calendar-day-union steps (~7/5)
+                w_filled[sid] = w_union[sid].ffill(limit=int(math.ceil(lim * 1.45)))
+        w_filled = w_filled.reindex(bdays)
         # Derived PIT carry/roll/butterfly features & curve boxes (lagged by pub_lag=1 inside transform(), strictly causal)
         if {"DGS2", "DFF"} <= set(w_filled.columns):
             w_filled["CARRY_UST_2Y"] = w_filled["DGS2"] - w_filled["DFF"]
@@ -419,13 +434,29 @@ class Frame:
             asid, aten, adef = _curve_anchor[sid]
             if asid in self.w:
                 return _par_mod_duration(self.w[asid].shift(1), aten, adef)
-        if meta["kind"] == "spread_pct":
+        if meta["kind"] == "spread_pct" and not meta.get("multi_leg", False):
             base_y = self.w["DGS5"].shift(1) if "HY" in sid and "DGS5" in self.w else (
                 self.w["DGS10"].shift(1) if "DGS10" in self.w else None)
             sp = self.w[sid].shift(1) if sid in self.w else None
             if base_y is not None and sp is not None:
                 return _par_mod_duration(base_y + sp.clip(lower=0.0), meta["tenor"], meta["duration"])
         return pd.Series(float(meta["duration"]), index=self.w.index)
+
+    def convexity_series(self, sid):
+        """Exact semi-annual par-bond convexity series for outright bonds/spreads (0.0 for TR indices & multi-leg trades)."""
+        meta = TARGET_META.get(sid, {"kind": "rate_pct", "duration": 1.0, "tenor": 1.0})
+        if meta["kind"] == "tr_index" or meta.get("multi_leg", False):
+            return pd.Series(0.0, index=self.w.index)
+        if sid in ("DGS2", "DGS10", "DGS30") and sid in self.w:
+            return _par_convexity(self.w[sid].shift(1), meta["tenor"], meta["duration"])
+        if meta["kind"] == "spread_pct":
+            base_y = self.w["DGS5"].shift(1) if "HY" in sid and "DGS5" in self.w else (
+                self.w["DGS10"].shift(1) if "DGS10" in self.w else None)
+            sp = self.w[sid].shift(1) if sid in self.w else None
+            if base_y is not None and sp is not None:
+                return _par_convexity(base_y + sp.clip(lower=0.0), meta["tenor"], meta["duration"])
+        d = float(meta["duration"])
+        return pd.Series(d * (d + 1.0), index=self.w.index)
 
     def tc_series(self, sid, tc_mult=1.0):
         """Regime-dependent one-way bid-ask cost in return bp, scaled by lagged VIX stress and optional sensitivity `tc_mult`."""
@@ -499,6 +530,19 @@ class Frame:
             s = s.where(g > r["threshold"] if r["op"] == ">" else g < r["threshold"])
         return s
 
+    def signal_for_trading(self, spec):
+        """Trading-grid signal where inactive regime days hold 0.0 (flat) rather than NaN,
+        preserving continuous daily position tranching and accurate exit/re-entry turnover costs."""
+        base = self.transform(spec["feature"], spec["transform"], spec["window"]) * spec["direction"]
+        r = spec.get("regime")
+        if not r:
+            return base
+        g = self.transform(r["feature"], r["transform"], r["window"])
+        active = (g > r["threshold"]) if r["op"] == ">" else (g < r["threshold"])
+        # Keep NaN only during warm-up where base or regime indicator itself is NaN; flat (0.0) when inactive
+        both_valid = base.notna() & g.notna()
+        return base.where(active, 0.0).where(both_valid)
+
     def split_info(self, spec):
         """IS/OOS boundary: uses fixed calendar OOS cutoff (`2021-01-01`) for long-history series (>=3y IS and
         >=1y OOS), falling back to 70/30 only for short-history feeds (DTCC CDS / FINRA TRACE)."""
@@ -540,19 +584,20 @@ def deflated_sharpe(pnl, h, n_trials=1):
     return round(float(nd.cdf(z)), 4)
 
 
-def _period_net_pnl(pos, dy, dur, carry_val, tc_val, is_tr, is_multi_leg=False):
-    """Compute gross and net return bp for one vector of positions, including convexity and dynamic TC.
+def _period_net_pnl(pos, dy, dur, carry_val, tc_val, is_tr, is_multi_leg=False, conv_val=None):
+    """Compute gross and net return bp for one vector of positions, including exact par convexity and dynamic TC.
     Single-bond par convexity applies to outright yield/spread bonds only, not multi-leg slopes or boxes."""
     c_bp = 0.0 if is_tr else (-pos * carry_val)
-    # Second-order par-bond convexity: long bond (pos=-1) gains +0.5*C*(dy)^2; zeroed for multi-leg slopes/boxes
-    conv_bp = 0.0 if (is_tr or is_multi_leg) else (-pos * 0.5 * dur * (dur + 1.0) * (dy ** 2) / 10000.0)
+    c_coeff = (dur * (dur + 1.0)) if conv_val is None else conv_val
+    # Second-order par-bond convexity: long bond (pos=-1) gains +0.5*C_par*(dy)^2; zeroed for multi-leg slopes/boxes
+    conv_bp = 0.0 if (is_tr or is_multi_leg) else (-pos * 0.5 * c_coeff * (dy ** 2) / 10000.0)
     gross_ret_bp = pos * dy * dur + conv_bp + c_bp
     turnover = pos.diff().abs().fillna(pos.abs())
     cost_bp = turnover * tc_val
     return gross_ret_bp - cost_bp, turnover, cost_bp
 
 
-def _net_trade_series(sig, y, h, target_sid=None, carry=None, dur_s=None, tc_s=None):
+def _net_trade_series(sig, y, h, target_sid=None, carry=None, dur_s=None, tc_s=None, conv_s=None):
     """Align non-overlapping signal/label pairs and compute gross bp P&L plus tradable net-of-cost return bp."""
     meta = TARGET_META.get(target_sid or "", {"kind": "rate_pct", "duration": 1.0, "tc_bp": 0.0})
     is_tr = meta["kind"] == "tr_index"
@@ -561,6 +606,8 @@ def _net_trade_series(sig, y, h, target_sid=None, carry=None, dur_s=None, tc_s=N
     df_dict["c"] = carry if carry is not None else pd.Series(0.0, index=sig.index)
     df_dict["dur"] = dur_s if dur_s is not None else pd.Series(float(meta["duration"]), index=sig.index)
     df_dict["tc"] = tc_s if tc_s is not None else pd.Series(float(meta["tc_bp"]), index=sig.index)
+    if conv_s is not None:
+        df_dict["conv"] = conv_s
     d = pd.DataFrame(df_dict).dropna(subset=["sig", "y"])
     d_sub = d.iloc[::h]
     if d_sub.empty:
@@ -568,13 +615,14 @@ def _net_trade_series(sig, y, h, target_sid=None, carry=None, dur_s=None, tc_s=N
         return d_sub, empty, empty, empty, empty
     pos = np.sign(d_sub["sig"])
     raw_pnl = pos * d_sub["y"]
-    net_ret_bp, turnover, cost_bp = _period_net_pnl(pos, d_sub["y"], d_sub["dur"], d_sub["c"], d_sub["tc"], is_tr, is_ml)
+    c_arg = d_sub["conv"] if "conv" in d_sub.columns else None
+    net_ret_bp, turnover, cost_bp = _period_net_pnl(pos, d_sub["y"], d_sub["dur"], d_sub["c"], d_sub["tc"], is_tr, is_ml, conv_val=c_arg)
     return d_sub, raw_pnl, net_ret_bp, turnover, cost_bp
 
 
-def _tranched_stats(sig, y, h, target_sid=None, carry=None, dur_s=None, tc_s=None):
+def _tranched_stats(sig, y, h, target_sid=None, carry=None, dur_s=None, tc_s=None, conv_s=None):
     """Phase-invariant daily-tranched portfolio across all `h` holding cohorts + Newey-West HAC t-stat.
-    Eliminates arbitrary start-date sensitivity from `iloc[::h]` subsampling."""
+    Uses Bartlett truncation lag L = 2*h on overlapping h-day cohort returns to avoid MA(h-1) kernel attenuation."""
     meta = TARGET_META.get(target_sid or "", {"kind": "rate_pct", "duration": 1.0, "tc_bp": 0.0})
     is_tr = meta["kind"] == "tr_index"
     is_ml = bool(meta.get("multi_leg", False))
@@ -582,6 +630,8 @@ def _tranched_stats(sig, y, h, target_sid=None, carry=None, dur_s=None, tc_s=Non
     df_dict["c"] = carry if carry is not None else pd.Series(0.0, index=sig.index)
     df_dict["dur"] = dur_s if dur_s is not None else pd.Series(float(meta["duration"]), index=sig.index)
     df_dict["tc"] = tc_s if tc_s is not None else pd.Series(float(meta["tc_bp"]), index=sig.index)
+    if conv_s is not None:
+        df_dict["conv"] = conv_s
     d = pd.DataFrame(df_dict).dropna(subset=["sig", "y"])
     if len(d) < max(20, 2 * h):
         return {"tranched_net_sharpe_ann": None, "hac_t": None, "tranched_mdd_bp": None}
@@ -594,7 +644,8 @@ def _tranched_stats(sig, y, h, target_sid=None, carry=None, dur_s=None, tc_s=Non
         if len(sub) < 5:
             continue
         pos = np.sign(sub["sig"])
-        net, _, _ = _period_net_pnl(pos, sub["y"], sub["dur"], sub["c"], sub["tc"], is_tr, is_ml)
+        c_arg = sub["conv"] if "conv" in sub.columns else None
+        net, _, _ = _period_net_pnl(pos, sub["y"], sub["dur"], sub["c"], sub["tc"], is_tr, is_ml, conv_val=c_arg)
         cohort_rets.append(net)
         if net.std() > 0:
             cohort_sharpes.append(float(net.mean() / net.std() * ann))
@@ -602,7 +653,8 @@ def _tranched_stats(sig, y, h, target_sid=None, carry=None, dur_s=None, tc_s=Non
         return {"tranched_net_sharpe_ann": None, "hac_t": None, "tranched_mdd_bp": None}
     # Combine all cohorts onto daily grid: each day's h-day cohort return divided by h gives daily-scaled contribution
     all_net = pd.concat(cohort_rets).sort_index()
-    hac = newey_west_t(all_net, max_lag=max(0, h - 1))
+    # Use L = 2*h (not h-1) so Bartlett taper does not attenuate MA(h-1) overlap variance by 1/3
+    hac = newey_west_t(all_net, max_lag=max(0, 2 * h))
     # Average Sharpe across all h phases (exact phase-invariant expectation)
     tr_sh = round(float(np.mean(cohort_sharpes)), 2) if cohort_sharpes else None
     daily_eq = (all_net / float(h)).cumsum()
@@ -610,9 +662,9 @@ def _tranched_stats(sig, y, h, target_sid=None, carry=None, dur_s=None, tc_s=Non
     return {"tranched_net_sharpe_ann": tr_sh, "hac_t": hac, "tranched_mdd_bp": tr_mdd}
 
 
-def _stats(sig, y, h, min_n=20, target_sid=None, carry=None, dur_s=None, tc_s=None, n_trials=1):
+def _stats(sig, y, h, min_n=20, target_sid=None, carry=None, dur_s=None, tc_s=None, n_trials=1, conv_s=None):
     d, raw_pnl, net_pnl, turnover, cost_bp = _net_trade_series(
-        sig, y, h, target_sid=target_sid, carry=carry, dur_s=dur_s, tc_s=tc_s)
+        sig, y, h, target_sid=target_sid, carry=carry, dur_s=dur_s, tc_s=tc_s, conv_s=conv_s)
     n = len(d)
     if n < min_n or d["sig"].std() == 0:
         return {"n": n, "ic": None, "t": None, "hit": None, "spread_bp": None,
@@ -620,20 +672,22 @@ def _stats(sig, y, h, min_n=20, target_sid=None, carry=None, dur_s=None, tc_s=No
                 "hac_t": None, "max_drawdown_bp": None}
     ic = float(spearmanr(d["sig"], d["y"])[0])
     t = ic * np.sqrt((n - 2) / max(1e-9, 1 - ic * ic))
-    hit = float((np.sign(d["sig"]) == np.sign(d["y"])).mean())
+    nz = (d["sig"] != 0) & (d["y"] != 0)
+    hit = float((np.sign(d.loc[nz, "sig"]) == np.sign(d.loc[nz, "y"])).mean()) if nz.any() else 0.0
     top, bot = d[d["sig"] > d["sig"].median()], d[d["sig"] <= d["sig"].median()]
+    sp_bp = round(float(top["y"].mean() - bot["y"].mean()), 2) if (not top.empty and not bot.empty) else None
     ann = math.sqrt(252.0 / h)
     per_yr = 252.0 / h
     gross_sh = float(raw_pnl.mean() / (raw_pnl.std() or 1.0) * ann)
     net_sh = float(net_pnl.mean() / (net_pnl.std() or 1.0) * ann)
     cum = net_pnl.cumsum()
     mdd_bp = float((cum - cum.cummax()).min()) if len(cum) else 0.0
-    tr = _tranched_stats(sig, y, h, target_sid=target_sid, carry=carry, dur_s=dur_s, tc_s=tc_s)
+    tr = _tranched_stats(sig, y, h, target_sid=target_sid, carry=carry, dur_s=dur_s, tc_s=tc_s, conv_s=conv_s)
     base_tc = float(TARGET_META.get(target_sid or "", {}).get("tc_bp", 0.0))
     avg_tc_mult = round(float(d["tc"].mean() / base_tc), 2) if base_tc > 0 else 1.0
     return {
         "n": n, "ic": round(ic, 4), "t": round(float(t), 2), "hit": round(hit, 3),
-        "spread_bp": round(float(top["y"].mean() - bot["y"].mean()), 2),
+        "spread_bp": sp_bp,
         "sharpe_ann": round(gross_sh, 2),
         "net_sharpe_ann": round(net_sh, 2),
         "tranched_net_sharpe_ann": tr["tranched_net_sharpe_ann"],
@@ -724,30 +778,28 @@ def cscv_pbo(frame, spec, start, end, n_blocks=6):
 
 
 def marginal_sharpe(frame, spec, others):
-    """In-sample net Sharpe contribution of adding `spec` equal-weighted to `others` (approved/pending book)."""
+    """In-sample net Sharpe contribution of adding `spec` equal-weighted to `others` on aligned daily IS MTM returns."""
     if not others:
         return None
 
     def _is_net(sp):
-        h = sp["horizon"]
-        start, cut = frame.split(sp)
-        emb = cut - pd.tseries.offsets.BDay(h)
-        _, _, net, _, _ = _net_trade_series(
-            frame.signal(sp)[start:emb], frame.target(sp["target"], h)[start:emb],
-            h, target_sid=sp["target"], carry=frame.carry_series(sp["target"], h)[start:emb],
-            dur_s=frame.duration_series(sp["target"])[start:emb],
-            tc_s=frame.tc_series(sp["target"])[start:emb],
-        )
-        return net / (net.std() or 1.0)
+        r, _ = daily_mtm_returns(frame, sp, sample="is")
+        if len(r) < 60 or float(r.std()) <= 1e-12:
+            return pd.Series(dtype=float)
+        return r / float(r.std())
 
     cand = _is_net(spec)
-    book = [_is_net(o) for o in others]
-    df_b = pd.concat(book, axis=1).mean(axis=1).dropna()
-    j = pd.concat([df_b.rename("book"), cand.rename("cand")], axis=1).dropna()
-    if len(j) < 15:
+    book = [s for s in (_is_net(o) for o in others) if not s.empty]
+    if cand.empty or not book:
         return None
-    sh = lambda s: float(s.mean() / (s.std() or 1.0) * math.sqrt(252.0 / spec["horizon"]))
-    combined = (j["book"] * len(others) + j["cand"]) / (len(others) + 1)
+    df_b = pd.concat(book, axis=1)
+    active_cnt = df_b.notna().sum(axis=1)
+    book_mean = df_b.mean(axis=1).dropna()
+    j = pd.concat([book_mean.rename("book"), cand.rename("cand"), active_cnt.rename("k")], axis=1).dropna()
+    if len(j) < 60:
+        return None
+    sh = lambda s: float(s.mean() / (s.std() or 1.0) * math.sqrt(252.0))
+    combined = (j["book"] * j["k"] + j["cand"]) / (j["k"] + 1.0)
     return round(sh(combined) - sh(j["book"]), 3)
 
 
@@ -755,25 +807,27 @@ def daily_mtm_returns(frame, spec, sample="all", tc_mult=1.0, default_drag_mult=
     """Exact daily mark-to-market net return series (bp/day) of the daily-tranched portfolio.
 
     Holds 1/h of capital in each of the last h causal daily signals: p_t = mean(sign(s_{t-h+1..t})),
-    earning exact 1-day price + convexity + carry minus exact daily rebalancing turnover * dynamic TC.
+    with inactive regime days held flat (0.0) so turnover costs are paid on exit/re-entry, earning
+    exact 1-day price + exact par convexity + carry minus exact daily rebalancing turnover * dynamic TC.
     Non-overlapping 1-day returns avoid overlapping-horizon autocorrelation distortion.
     """
     h = int(spec["horizon"])
-    sig = frame.signal(spec)
+    sig = frame.signal_for_trading(spec)
     if int(extra_delay_bdays or 0) > 0:
         sig = sig.shift(int(extra_delay_bdays))
     pos_daily = np.sign(sig).rolling(h, min_periods=h).mean()
     y1 = frame.target(spec["target"], 1)
     c1 = frame.carry_series(spec["target"], 1, default_drag_mult=default_drag_mult)
     dur = frame.duration_series(spec["target"])
+    conv = frame.convexity_series(spec["target"])
     tc = frame.tc_series(spec["target"], tc_mult=tc_mult)
     meta = TARGET_META.get(spec["target"], {"kind": "rate_pct"})
     is_tr = meta["kind"] == "tr_index"
     is_ml = bool(meta.get("multi_leg", False))
-    d = pd.DataFrame({"p": pos_daily, "y": y1, "c": c1, "dur": dur, "tc": tc}).dropna(subset=["p", "y"])
+    d = pd.DataFrame({"p": pos_daily, "y": y1, "c": c1, "dur": dur, "conv": conv, "tc": tc}).dropna(subset=["p", "y"])
     if d.empty:
         return pd.Series(dtype=float), pd.Series(dtype=float)
-    net1, turn1, _ = _period_net_pnl(d["p"], d["y"], d["dur"], d["c"], d["tc"], is_tr, is_ml)
+    net1, turn1, _ = _period_net_pnl(d["p"], d["y"], d["dur"], d["c"], d["tc"], is_tr, is_ml, conv_val=d["conv"])
     if sample == "all":
         return net1, turn1
     start, cut, _ = frame.split_info(spec)
@@ -921,15 +975,18 @@ def backtest(frame, spec, sample, n_trials=1, tc_mult=1.0, default_drag_mult=1.0
     sig, y = frame.signal(spec), frame.target(spec["target"], h)
     carry = frame.carry_series(spec["target"], h, default_drag_mult=default_drag_mult)
     dur_s = frame.duration_series(spec["target"])
+    conv_s = frame.convexity_series(spec["target"])
     tc_s = frame.tc_series(spec["target"], tc_mult=tc_mult)
     start, cut, split_mode = frame.split_info(spec)
     mtm_r, mtm_turn = daily_mtm_returns(frame, spec, sample=sample, tc_mult=tc_mult, default_drag_mult=default_drag_mult)
     mtm = _mtm_summary(mtm_r, mtm_turn)
     if sample == "is":
-        emb = cut - pd.tseries.offsets.BDay(h)  # embargo: IS labels must not peek past the cut
+        # Inclusive pandas slicing requires t + h BDays < cut -> t <= cut - (h + 1) BDays (zero 1-day OOS peek)
+        emb = cut - pd.tseries.offsets.BDay(h + 1)
         return {
             **_stats(sig[start:emb], y[start:emb], h, target_sid=spec["target"],
-                     carry=carry[start:emb], dur_s=dur_s[start:emb], tc_s=tc_s[start:emb], n_trials=n_trials),
+                     carry=carry[start:emb], dur_s=dur_s[start:emb], tc_s=tc_s[start:emb],
+                     n_trials=n_trials, conv_s=conv_s[start:emb]),
             **mtm,
             "split_mode": split_mode,
             "pub_lag_bdays": pub_lag(spec["feature"]),
@@ -939,7 +996,8 @@ def backtest(frame, spec, sample, n_trials=1, tc_mult=1.0, default_drag_mult=1.0
         }
     return {
         **_stats(sig[cut:], y[cut:], h, target_sid=spec["target"],
-                 carry=carry[cut:], dur_s=dur_s[cut:], tc_s=tc_s[cut:], n_trials=n_trials),
+                 carry=carry[cut:], dur_s=dur_s[cut:], tc_s=tc_s[cut:],
+                 n_trials=n_trials, conv_s=conv_s[cut:]),
         **mtm,
         "split_mode": split_mode,
         "pub_lag_bdays": pub_lag(spec["feature"]),
@@ -949,12 +1007,13 @@ def backtest(frame, spec, sample, n_trials=1, tc_mult=1.0, default_drag_mult=1.0
 
 def walk_forward(frame, spec, start, end):
     """Anchored walk-forward optimisation inside the in-sample segment only (the holdout is never touched).
-    Each fold picks the feature window with the best IC on all data before it (embargoed by the horizon),
+    Each fold picks the feature window with the best IC on all data before it (strictly embargoed by h+1 bdays),
     then trades the next block with it. Reports the pooled out-of-fold result of that whole procedure."""
-    h, emb = spec["horizon"], pd.tseries.offsets.BDay(spec["horizon"])
+    h, emb = spec["horizon"], pd.tseries.offsets.BDay(spec["horizon"] + 1)
     y = frame.target(spec["target"], h)[start:end]
     carry = frame.carry_series(spec["target"], h)[start:end]
     dur_s = frame.duration_series(spec["target"])[start:end]
+    conv_s = frame.convexity_series(spec["target"])[start:end]
     tc_s = frame.tc_series(spec["target"])[start:end]
     sigs = {w: frame.signal({**spec, "window": w})[start:end] for w in WINDOWS}
     idx = y.dropna().index
@@ -967,13 +1026,13 @@ def walk_forward(frame, spec, start, end):
         ic = lambda w: _stats(sigs[w][:t0 - emb], y[:t0 - emb], h)["ic"]
         best = max(WINDOWS, key=lambda w: ic(w) if ic(w) is not None else -9)
         st = _stats(sigs[best][t0:t1], y[t0:t1], h, min_n=8, target_sid=spec["target"],
-                    carry=carry[t0:t1], dur_s=dur_s[t0:t1], tc_s=tc_s[t0:t1])
+                    carry=carry[t0:t1], dur_s=dur_s[t0:t1], tc_s=tc_s[t0:t1], conv_s=conv_s[t0:t1])
         folds.append({"test_start": str(t0.date()), "window": best, "ic": st["ic"],
                       "net_sharpe_ann": st.get("net_sharpe_ann"), "n": st["n"]})
-        pooled.append(pd.concat([sigs[best][t0:t1], y[t0:t1], carry[t0:t1], dur_s[t0:t1], tc_s[t0:t1]], axis=1))
+        pooled.append(pd.concat([sigs[best][t0:t1], y[t0:t1], carry[t0:t1], dur_s[t0:t1], tc_s[t0:t1], conv_s[t0:t1]], axis=1))
     cat = pd.concat(pooled)
     p = _stats(cat.iloc[:, 0], cat.iloc[:, 1], h, target_sid=spec["target"],
-               carry=cat.iloc[:, 2], dur_s=cat.iloc[:, 3], tc_s=cat.iloc[:, 4])
+               carry=cat.iloc[:, 2], dur_s=cat.iloc[:, 3], tc_s=cat.iloc[:, 4], conv_s=cat.iloc[:, 5])
     ics = [f["ic"] for f in folds if f["ic"] is not None]
     return {"folds": len(folds), "pooled_ic": p["ic"], "pooled_t": p["t"],
             "pooled_sharpe_ann": p.get("sharpe_ann"), "pooled_net_sharpe_ann": p.get("net_sharpe_ann"),
@@ -996,24 +1055,40 @@ def alpha_spending_hurdle(trial_index):
     return round(NormalDist().inv_cdf(1.0 - alpha_k / 2.0), 2)
 
 
+def _pair_abs_corr(a, b):
+    c = pd.concat([a, b], axis=1).dropna()
+    if len(c) <= 50:
+        return 0.0
+    s0, s1 = float(c.iloc[:, 0].std()), float(c.iloc[:, 1].std())
+    if s0 <= 1e-12 and s1 <= 1e-12:
+        # Both constant non-zero signals -> perfectly redundant (identical direction)
+        return 1.0 if (c.iloc[:, 0].abs().mean() > 0 and c.iloc[:, 1].abs().mean() > 0) else 0.0
+    if s0 <= 1e-12 or s1 <= 1e-12:
+        return 0.0
+    val = float(c.corr().iloc[0, 1])
+    return abs(val) if math.isfinite(val) else 0.0
+
+
 def redundancy(frame, spec, others):
-    """Max |corr| of this signal with already-approved signals (marginal-contribution proxy)."""
-    s, best = frame.signal(spec), 0.0
+    """Max |corr| of this signal with already-approved signals, computed STRICTLY IN-SAMPLE (zero OOS leakage)."""
+    _, cut = frame.split(spec)
+    is_end = cut - pd.tseries.offsets.BDay(1)
+    s = frame.signal(spec).loc[:is_end]
+    best = 0.0
     for o in others:
-        c = pd.concat([s, frame.signal(o)], axis=1).dropna()
-        if len(c) > 50:
-            best = max(best, abs(float(c.corr().iloc[0, 1])))
+        best = max(best, _pair_abs_corr(s, frame.signal(o).loc[:is_end]))
     return round(best, 3)
 
 
 def same_signal(frame, spec, others, threshold=0.95):
-    """Earlier holdout submission on the same target whose signal is (anti-)correlated >= threshold.
-    Catches an always-true regime filter, a nudged threshold or a flipped direction getting a second holdout look."""
-    s = frame.signal(spec)
+    """Earlier holdout submission on the same target whose IS signal is (anti-)correlated >= threshold.
+    Strictly in-sample so refusing a duplicate leaks zero OOS information."""
+    _, cut = frame.split(spec)
+    is_end = cut - pd.tseries.offsets.BDay(1)
+    s = frame.signal(spec).loc[:is_end]
     for o in others:
         if o["target"] == spec["target"]:
-            c = pd.concat([s, frame.signal(o)], axis=1).dropna()
-            if len(c) > 50 and abs(float(c.corr().iloc[0, 1])) >= threshold:
+            if _pair_abs_corr(s, frame.signal(o).loc[:is_end]) >= threshold:
                 return o
     return None
 
@@ -1031,9 +1106,8 @@ def researcher_view(gates, promoted):
 def evaluate(frame, spec, n_trials, approved_specs, tc_mult=1.0, default_drag_mult=1.0):
     """Hard statistical & net-of-cost gates. LLM evaluator can veto a pass, never promote a fail.
 
-    Gate 4 (`oos_hac_t_above_1.5`) uses phase-invariant daily-tranched Newey-West HAC t instead of
-    single-phase non-overlapping Spearman IC t, preventing calendar rebalancing phase luck from
-    inverting liquid cost-resilient signals against noisy illiquid indices.
+    Gate 5 (`oos_hac_t_above_1.5`) evaluates non-overlapping exact daily MTM Newey-West HAC t (`mtm_hac_t`,
+    Bartlett L=5) — avoiding both arbitrary calendar phase selection and MA(h-1) overlapping-return kernel bias.
     """
     kw = {}
     if tc_mult != 1.0:
@@ -1045,7 +1119,7 @@ def evaluate(frame, spec, n_trials, approved_specs, tc_mult=1.0, default_drag_mu
     hur = hurdle(n_trials)
     spend_hur = alpha_spending_hurdle(n_trials)
     tr_ok = oos.get("tranched_net_sharpe_ann") is not None and oos["tranched_net_sharpe_ann"] > 0
-    mtm_ok = (oos.get("mtm_net_sharpe_ann") is None) or (oos["mtm_net_sharpe_ann"] > 0)
+    mtm_ok = oos.get("mtm_net_sharpe_ann") is not None and oos["mtm_net_sharpe_ann"] > 0
     gates = {
         "is_significant_after_deflation": is_["t"] is not None and is_["t"] >= hur,
         # walk-forward: re-optimised out-of-fold IS performance must hold up; fails closed when history is too short
@@ -1053,8 +1127,8 @@ def evaluate(frame, spec, n_trials, approved_specs, tc_mult=1.0, default_drag_mu
             and (is_["walk_forward"]["pooled_t"] or 0) > 0 and (is_["walk_forward"]["pct_folds_positive"] or 0) >= 0.6,
         "oos_sample_size": oos["n"] >= 20,
         "oos_same_sign": oos["ic"] is not None and oos["ic"] > 0,
-        "oos_hac_t_above_1.5": oos.get("hac_t") is not None and oos["hac_t"] >= 1.5,
-        # Require positive OOS net Sharpe on phase-invariant daily-tranched AND exact daily MTM portfolios
+        "oos_hac_t_above_1.5": oos.get("mtm_hac_t") is not None and oos["mtm_hac_t"] >= 1.5,
+        # Require positive OOS net Sharpe on phase-invariant daily-tranched AND exact daily MTM portfolios (fail closed)
         "oos_net_sharpe_positive": bool(tr_ok and mtm_ok),
         "not_redundant": redundancy(frame, spec, approved_specs) < 0.7,
     }

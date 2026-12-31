@@ -60,13 +60,18 @@ def solve_merton_bsm(equity_val, equity_vol, debt_barrier, r=0.04, T=1.0, lgd=0.
         V_new = max(E * 1.0001, (E + disc_D * nd2) / nd1)
         sig_new = max(0.01, min(3.0, sig_e * E / (V_new * nd1)))
         if abs(V_new - V) / V < tol and abs(sig_new - sig_a) < tol:
-            V, sig_a, converged = V_new, sig_new, True
+            V, sig_a = V_new, sig_new
             break
         V, sig_a = V_new, sig_new
     d1 = (math.log(V / D) + (r + 0.5 * sig_a * sig_a) * T) / (sig_a * sqrt_T)
     dd = d1 - sig_a * sqrt_T  # Distance-to-Default = d2 = (ln(V/D) + (r - 0.5*sigma_A^2)*T) / (sigma_A*sqrt(T))
+    # Explicitly verify coupled BSM equation residuals (rejects clamped boundary non-solutions)
+    nd1_f, nd2_f = nd.cdf(d1), nd.cdf(dd)
+    e_calc = V * nd1_f - disc_D * nd2_f
+    sig_e_calc = (V / E) * nd1_f * sig_a
+    converged = (abs(e_calc - E) / E < 1e-4) and (abs(sig_e_calc - sig_e) / max(1e-6, sig_e) < 1e-3)
     pd_1y = nd.cdf(-dd)
-    # Risk-neutral 1Y credit spread: s = -(1/T) * ln(1 - LGD * PD)
+    # Reduced-form constant-LGD risk-neutral 1Y credit spread: s = -(1/T) * ln(1 - LGD * PD)
     spread_bp = -(1.0 / T) * math.log(max(1e-9, 1.0 - lgd * pd_1y)) * 10000.0
     return {
         "asset_value": V,
@@ -74,6 +79,7 @@ def solve_merton_bsm(equity_val, equity_vol, debt_barrier, r=0.04, T=1.0, lgd=0.
         "distance_to_default": round(dd, 2),
         "pd_1y_pct": round(pd_1y * 100.0, 3),
         "merton_implied_spread_bp": round(min(spread_bp, 5000.0), 1),
+        "spread_basis": "reduced_form_constant_lgd_60pct",
         "converged": converged,
     }
 
@@ -148,23 +154,29 @@ def merton_signals(store, top=12):
         return {"note": "no issuer_ref table"}
     if not store.has_table("bond_spread_hist"):
         return {"note": "no bond_spread_hist table"}
-    sp_rows = store.q(
-        "SELECT substr(b.cusip,1,6) cusip6, avg(b.spread_bp) spread_bp, avg(b.ytw) ytw, avg(b.price) price, "
+    # Aggregate all non-callable bonds deterministically across every financing CUSIP6 belonging to each (ticker, cik)
+    issuer_sp = store.q(
+        "SELECT upper(replace(i.ticker, '/', '-')) ticker, i.cik, max(i.name) name, max(i.cls) cls, "
+        "max(i.sector) sector, avg(b.spread_bp) spread_bp, avg(b.ytw) ytw, avg(b.price) price, "
         "max(b.asof) asof, count(DISTINCT b.cusip) n_bonds "
-        "FROM bond_spread_hist b JOIN (SELECT fund, max(asof) asof FROM bond_spread_hist GROUP BY fund) l "
-        "USING(fund, asof) WHERE b.call_risk=0 AND b.spread_bp BETWEEN -200 AND 3000 GROUP BY substr(b.cusip,1,6)")
-    if not sp_rows:
+        "FROM bond_spread_hist b "
+        "JOIN (SELECT fund, max(asof) asof FROM bond_spread_hist GROUP BY fund) l USING(fund, asof) "
+        "JOIN issuer_ref i ON substr(b.cusip,1,6)=i.cusip6 "
+        "WHERE b.call_risk=0 AND b.spread_bp BETWEEN -200 AND 3000 "
+        "AND i.ticker IS NOT NULL AND i.ticker != '' AND i.cik IS NOT NULL "
+        "GROUP BY upper(replace(i.ticker, '/', '-')), i.cik "
+        "ORDER BY upper(replace(i.ticker, '/', '-')), count(DISTINCT b.cusip) DESC"
+    )
+    if not issuer_sp:
         return {"note": "no bond_spread_hist rows"}
-    sp_by_c6 = {r["cusip6"]: r for r in sp_rows}
-    refs = store.q("SELECT cusip6, ticker, cik, name, cls, sector FROM issuer_ref WHERE ticker IS NOT NULL AND cik IS NOT NULL")
     rf = _risk_free_rate(store)
     from . import fundamentals as FN
     records = []
     seen_tickers = set()
     bsm_count = 0
-    for r in refs:
-        t = r["ticker"].upper().replace("/", "-")
-        if t in seen_tickers or r["cusip6"] not in sp_by_c6:
+    for r in issuer_sp:
+        t = r["ticker"]
+        if t in seen_tickers:
             continue
         eq = store.q("SELECT date, close, adj_close FROM equity_price_hist WHERE ticker=? ORDER BY date", (t,))
         if len(eq) < 65:
@@ -180,8 +192,7 @@ def merton_signals(store, top=12):
         vol_60 = float(ret.tail(60).std() * math.sqrt(252) * 100.0)
         vol_ratio = round(vol_20 / vol_60, 2) if vol_60 > 0 else 1.0
         dd_252 = float((s.iloc[-1] / s.tail(252).max() - 1.0) * 100.0)
-        sp = sp_by_c6[r["cusip6"]]
-        spread_bp = float(sp["spread_bp"])
+        spread_bp = float(r["spread_bp"])
         fn = FN.fundamentals_as_of(store, r["cik"], as_of=s.index[-1]) or {}
 
         # Solve Black-Scholes-Merton (1974) when PIT XBRL shares & debt barrier are available
@@ -199,7 +210,7 @@ def merton_signals(store, top=12):
                 barrier = 0.75 * tot_debt
             bsm = solve_merton_bsm(eq_cap, vol_60 / 100.0, barrier, r=rf, T=1.0)
 
-        if bsm:
+        if bsm and bsm.get("converged"):
             bsm_count += 1
             model_name = "bsm_merton_1974"
             gap_bp = round(bsm["merton_implied_spread_bp"] - spread_bp, 1)
@@ -208,6 +219,7 @@ def merton_signals(store, top=12):
             sp_per_dd = round(spread_bp / max(0.5, float(bsm["distance_to_default"])), 1)
             merton_score = round(-gap_bp / 10.0 + (bsm["distance_to_default"] - 3.0) * 5.0, 2)
         else:
+            bsm = None
             model_name = "equity_stress_proxy"
             gap_bp = None
             sp_per_dd = None
@@ -219,7 +231,7 @@ def merton_signals(store, top=12):
             "eq_as_of": s.index[-1], "eq_ret_5d_pct": round(ret_5d, 2), "eq_ret_20d_pct": round(ret_20d, 2),
             "eq_ret_60d_pct": round(ret_60d, 2), "eq_vol_20d_pct": round(vol_20, 1),
             "eq_vol_60d_pct": round(vol_60, 1), "vol_ratio_20_60": vol_ratio, "eq_dd_252d_pct": round(dd_252, 1),
-            "bond_spread_bp": round(spread_bp, 1), "bond_ytw_pct": round(float(sp["ytw"]), 2) if sp["ytw"] else None,
+            "bond_spread_bp": round(spread_bp, 1), "bond_ytw_pct": round(float(r["ytw"]), 2) if r["ytw"] else None,
             "net_leverage": fn.get("net_leverage"), "interest_coverage": fn.get("interest_coverage"),
             "distance_to_default": bsm["distance_to_default"] if bsm else None,
             "pd_1y_pct": bsm["pd_1y_pct"] if bsm else None,
@@ -289,12 +301,14 @@ def curve_rv_screen(store, fund="HYG", tc_bp=45.0, top=12):
     if not asof:
         return {"note": f"no bond_spread_hist for {fund}"}
     if store.has_table("bond_rating_tier"):
+        r_asof_rows = store.q("SELECT max(asof) d FROM bond_rating_tier WHERE asof <= ?", (asof,))
+        r_asof = (r_asof_rows[0]["d"] if r_asof_rows and r_asof_rows[0]["d"] else asof)
         rows = store.q(
             "SELECT b.cusip, b.issuer, b.sector, b.price, b.ytw, b.duration, b.mod_duration, "
             "b.spread_bp, b.call_risk, b.is_144a, b.effective_date, coalesce(r.tier, 'UNRATED') tier "
-            "FROM bond_spread_hist b LEFT JOIN bond_rating_tier r ON r.cusip=b.cusip AND r.asof=b.asof "
+            "FROM bond_spread_hist b LEFT JOIN bond_rating_tier r ON r.cusip=b.cusip AND r.asof=? "
             "WHERE b.fund=? AND b.asof=? AND b.call_risk=0 AND b.spread_bp BETWEEN -100 AND 2500",
-            (fund, asof))
+            (r_asof, fund, asof))
     else:
         rows = store.q(
             "SELECT cusip, issuer, sector, price, ytw, duration, mod_duration, spread_bp, call_risk, is_144a, "
