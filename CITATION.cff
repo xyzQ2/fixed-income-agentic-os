@@ -1,0 +1,29 @@
+cff-version: 1.2.0
+message: "If you use this software or reference the accompanying working paper, please cite it using the metadata below."
+type: software
+title: "Fixed-Income Agentic Research OS (fi-agentos)"
+authors:
+  - family-names: "Hassan"
+    given-names: "Farooq"
+repository-code: "https://github.com/xyzQ2/fixed-income-agentic-os"
+url: "https://zenodo.org/records/25852504"
+doi: "10.5281/zenodo.25852504"
+date-released: "2026-12-31"
+keywords:
+  - agentic-ai
+  - fixed-income
+  - quantitative-finance
+  - finra-trace
+  - model-risk-management
+  - credit-research
+preferred-citation:
+  type: article
+  authors:
+    - family-names: "Hassan"
+      given-names: "Farooq"
+  title: "Governance-First Agentic Research for Fixed Income: Holdout Isolation, Net-of-Cost Gates, and Credit-Desk Diagnostics"
+  year: 2026
+  month: 12
+  doi: "10.5281/zenodo.25852504"
+  url: "https://papers.ssrn.com/sol3/papers.cfm?abstract_id=7890999"
+  journal: "Zenodo / SSRN Working Paper (SSRN Abstract #7890999)"

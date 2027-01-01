@@ -1,8 +1,12 @@
 # Fixed-Income Agentic Research OS
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25852504.svg)](https://doi.org/10.5281/zenodo.25852504)
+[![SSRN](https://img.shields.io/badge/SSRN-7890999-0e5e66.svg)](https://papers.ssrn.com/sol3/papers.cfm?abstract_id=7890999)
+[![Tests](https://img.shields.io/badge/offline%20tests-72%20passing-2f7a4e.svg)](tests/test_agentos.py)
+
 An institutional-grade agentic research platform for a fixed-income & credit desk at an asset manager, hedge fund, or regulated bank. A five-agent research pod monitors full US Treasury, SOFR repo/OIS swap, primary dealer, HY/IG/CLO/CMBS credit-spread, and FINRA TRACE data alongside SEC EDGAR 8-K/N-PORT/XBRL filings and live news catalysts. Agents maintain a bitemporal knowledge graph, generate and test net-of-cost investment hypotheses in a constrained declarative DSL, run cross-sectional Merton and curve-RV screens, audit candidates for fundamental value traps, and queue structured Trade Memos for named human PM sign-off.
 
-**Working Paper (PDF):** [Governance-First Agentic Research for Fixed Income](paper/fi_agentos_whitepaper.pdf) ([LaTeX source](paper/fi_agentos_whitepaper.tex))
+**Working Paper:** [Zenodo (DOI: 10.5281/zenodo.25852504)](https://zenodo.org/records/25852504) · [SSRN (Abstract #7890999)](https://papers.ssrn.com/sol3/papers.cfm?abstract_id=7890999) · [PDF](paper/fi_agentos_whitepaper.pdf) · [LaTeX](paper/fi_agentos_whitepaper.tex)
 **Design write-up:** [Design write-up](docs/index.html)
 **Interactive architecture:** [Interactive architecture diagram](docs/architecture.html) ([source spec](docs/architecture.archify.json))
 **Full technical architecture:** [ARCHITECTURE.md](ARCHITECTURE.md)
@@ -169,6 +173,23 @@ agentos/
 tests/               72 offline unit, integration & formal zero-look-ahead regression tests (zero API cost)
 cassettes/           Recorded live model turns for deterministic replay
 docs/                Design write-up, interactive architecture diagram, and UI screenshots
+```
+
+## Citation
+
+If you reference this platform or working paper, please cite:
+
+```bibtex
+@misc{hassan2026fiagentos,
+  author       = {Farooq Hassan},
+  title        = {Governance-First Agentic Research for Fixed Income: Holdout Isolation, Net-of-Cost Gates, and Credit-Desk Diagnostics},
+  year         = {2026},
+  month        = dec,
+  publisher    = {Zenodo / SSRN},
+  doi          = {10.5281/zenodo.25852504},
+  url          = {https://zenodo.org/records/25852504},
+  note         = {SSRN Working Paper 7890999: https://papers.ssrn.com/sol3/papers.cfm?abstract_id=7890999}
+}
 ```
 
 ## License
