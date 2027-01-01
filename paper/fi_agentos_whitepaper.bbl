@@ -1,0 +1,125 @@
+\begin{thebibliography}{17}
+\providecommand{\natexlab}[1]{#1}
+\providecommand{\url}[1]{\texttt{#1}}
+\expandafter\ifx\csname urlstyle\endcsname\relax
+  \providecommand{\doi}[1]{doi: #1}\else
+  \providecommand{\doi}{doi: \begingroup \urlstyle{rm}\Url}\fi
+
+\bibitem[Bailey and L{\'o}pez~de Prado(2014)]{bailey2014deflated}
+David~H. Bailey and Marcos L{\'o}pez~de Prado.
+\newblock The deflated {S}harpe ratio: Correcting for selection bias, backtest
+  overfitting, and non-normality.
+\newblock \emph{The Journal of Portfolio Management}, 40\penalty0 (5):\penalty0
+  94--107, 2014.
+
+\bibitem[Bailey et~al.(2017)Bailey, Borwein, L{\'o}pez~de Prado, and
+  Zhu]{bailey2017probability}
+David~H. Bailey, Jonathan~M. Borwein, Marcos L{\'o}pez~de Prado, and Qiji~Jim
+  Zhu.
+\newblock The probability of backtest overfitting.
+\newblock \emph{Journal of Computational Finance}, 20\penalty0 (4):\penalty0
+  39--69, 2017.
+
+\bibitem[Bessembinder et~al.(2018)Bessembinder, Jacobsen, Maxwell, and
+  Venkataraman]{bessembinder2018capital}
+Hendrik Bessembinder, Stacey Jacobsen, William Maxwell, and Kumar Venkataraman.
+\newblock Capital commitment and illiquidity in corporate bonds.
+\newblock \emph{The Journal of Finance}, 73\penalty0 (4):\penalty0 1615--1661,
+  2018.
+
+\bibitem[{Board of Governors of the Federal Reserve System and Office of the
+  Comptroller of the Currency}(2011)]{fed2011sr117}
+{Board of Governors of the Federal Reserve System and Office of the Comptroller
+  of the Currency}.
+\newblock Supervisory guidance on model risk management ({SR 11-7 / OCC
+  2011-12}).
+\newblock Technical report, Federal Reserve Board, April 2011.
+
+\bibitem[{Board of Governors of the Federal Reserve System, Federal Deposit
+  Insurance Corporation, and Office of the Comptroller of the
+  Currency}(2026)]{fed2026sr262}
+{Board of Governors of the Federal Reserve System, Federal Deposit Insurance
+  Corporation, and Office of the Comptroller of the Currency}.
+\newblock Revised guidance on model risk management ({SR 26-2}).
+\newblock Technical report, Federal Reserve Board, April 2026.
+
+\bibitem[Crosbie and Bohn(2003)]{crosbie2003modeling}
+Peter Crosbie and Jeff Bohn.
+\newblock Modeling default risk.
+\newblock Technical report, Moody's KMV, 2003.
+
+\bibitem[Harvey et~al.(2016)Harvey, Liu, and Zhu]{harvey2016cross}
+Campbell~R. Harvey, Yan Liu, and Heqing Zhu.
+\newblock \ldots and the cross-section of expected returns.
+\newblock \emph{The Review of Financial Studies}, 29\penalty0 (1):\penalty0
+  5--68, 2016.
+
+\bibitem[Li et~al.(2025)Li, Yang, Yang, Xu, Wang, Liu, and
+  Bian]{li2025rdagent}
+Yuante Li, Xu~Yang, Xiao Yang, Minrui Xu, Xisen Wang, Weiqing Liu, and Jiang
+  Bian.
+\newblock {R\&D-Agent-Quant}: A multi-agent framework for data-centric factors
+  and model joint optimization.
+\newblock \emph{arXiv preprint arXiv:2505.15155}, 2025.
+
+\bibitem[L{\'o}pez~de Prado(2018)]{lopezdeprado2018advances}
+Marcos L{\'o}pez~de Prado.
+\newblock \emph{Advances in Financial Machine Learning}.
+\newblock John Wiley \& Sons, 2018.
+
+\bibitem[Lopez-Lira et~al.(2025)Lopez-Lira, Tang, and
+  Zhu]{lopezlira2025memorization}
+Alejandro Lopez-Lira, Yuehua Tang, and Mingyin Zhu.
+\newblock The memorization problem: Can we trust {LLMs}' economic forecasts?
+\newblock \emph{arXiv preprint arXiv:2504.14765}, 2025.
+
+\bibitem[Merton(1974)]{merton1974pricing}
+Robert~C. Merton.
+\newblock On the pricing of corporate debt: The risk structure of interest
+  rates.
+\newblock \emph{The Journal of Finance}, 29\penalty0 (2):\penalty0 449--470,
+  1974.
+
+\bibitem[Newey and West(1987)]{newey1987simple}
+Whitney~K. Newey and Kenneth~D. West.
+\newblock A simple, positive semi-definite, heteroskedasticity and
+  autocorrelation consistent covariance matrix.
+\newblock \emph{Econometrica}, 55\penalty0 (3):\penalty0 703--708, 1987.
+
+\bibitem[Thompson(1933)]{thompson1933likelihood}
+William~R. Thompson.
+\newblock On the likelihood that one unknown probability exceeds another in
+  view of the evidence of two samples.
+\newblock \emph{Biometrika}, 25\penalty0 (3/4):\penalty0 285--294, 1933.
+
+\bibitem[Wang et~al.(2023)Wang, Yuan, Zhou, Ni, Shum, and
+  Guo]{wang2023alphagpt}
+Saizhuo Wang, Hang Yuan, Leon Zhou, Lionel~M. Ni, Heung-Yeung Shum, and Jian
+  Guo.
+\newblock {Alpha-GPT}: Human-{AI} interactive alpha discovery for quantitative
+  investment.
+\newblock \emph{arXiv preprint arXiv:2308.00016}, 2023.
+
+\bibitem[Xiao et~al.(2024)Xiao, Sun, Luo, and Wang]{xiao2024tradingagents}
+Yijia Xiao, Edward Sun, Di~Luo, and Wei Wang.
+\newblock {TradingAgents}: Multi-agents {LLM} financial trading framework.
+\newblock \emph{arXiv preprint arXiv:2412.20138}, 2024.
+
+\bibitem[Yang et~al.(2024)Yang, Zhang, Wang, Guo, Zhang, Lin, Wang, Zhou, Guan,
+  Zhang, and Wang]{yang2024finrobot}
+Hongyang Yang, Boyu Zhang, Neng Wang, Cheng Guo, Xiaoli Zhang, Likun Lin,
+  Junlin Wang, Tianyu Zhou, Mao Guan, Runjia Zhang, and Christina~Dan Wang.
+\newblock {FinRobot}: An open-source {AI} agent platform for financial
+  applications using large language models.
+\newblock \emph{arXiv preprint arXiv:2405.14767}, 2024.
+
+\bibitem[Yu et~al.(2024)Yu, Li, Chen, Jiang, Li, Zhang, Liu, Suchow, and
+  Khashanah]{yu2024finmem}
+Yangyang Yu, Haohang Li, Zhi Chen, Yuechen Jiang, Yang Li, Denghui Zhang, Rong
+  Liu, Jordan~W. Suchow, and Khaldoun Khashanah.
+\newblock {FinMem}: A performance-enhanced {LLM} trading agent with layered
+  memory and character design.
+\newblock \emph{Proceedings of the AAAI Symposium Series}, 3\penalty0
+  (1):\penalty0 595--597, 2024.
+
+\end{thebibliography}
